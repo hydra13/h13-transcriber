@@ -126,10 +126,9 @@ func (engine *WhisperEngine) Close() error {
 }
 
 func applyOptions(ctx whisper.Context, options TranscriptionOptions) error {
-	if language := strings.TrimSpace(options.Language); language != "" {
-		if err := ctx.SetLanguage(language); err != nil {
-			return fmt.Errorf("set whisper language %q: %w", language, err)
-		}
+	language := normalizeLanguage(options.Language)
+	if err := ctx.SetLanguage(language); err != nil {
+		return fmt.Errorf("set whisper language %q: %w", language, err)
 	}
 
 	ctx.SetTranslate(options.TranslateToEnglish)
@@ -144,10 +143,18 @@ func applyOptions(ctx whisper.Context, options TranscriptionOptions) error {
 		if beamSize <= 0 {
 			beamSize = 5
 		}
+		// The high-level Go binding creates greedy contexts and only exposes beam size.
 		ctx.SetBeamSize(beamSize)
 	}
 
 	return nil
+}
+
+func normalizeLanguage(language string) string {
+	if language := strings.TrimSpace(language); language != "" {
+		return language
+	}
+	return "auto"
 }
 
 func collectSegments(ctx whisper.Context) ([]domain.TranscriptSegment, error) {

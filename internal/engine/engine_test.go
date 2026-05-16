@@ -25,3 +25,23 @@ func TestFakeEngineTranscribeReturnsConfiguredSegments(t *testing.T) {
 		t.Fatalf("Transcribe() = %#v, want %#v", got, expected)
 	}
 }
+
+func TestNormalizeLanguageDefaultsBlankToAuto(t *testing.T) {
+	tests := []struct {
+		name     string
+		language string
+		want     string
+	}{
+		{name: "empty", language: "", want: "auto"},
+		{name: "whitespace", language: " \t\n", want: "auto"},
+		{name: "explicit", language: "ru", want: "ru"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := normalizeLanguage(tt.language); got != tt.want {
+				t.Fatalf("normalizeLanguage(%q) = %q, want %q", tt.language, got, tt.want)
+			}
+		})
+	}
+}

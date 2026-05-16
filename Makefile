@@ -1,10 +1,16 @@
 .PHONY: doctor dev test test-go test-frontend frontend-install build build-whisper
 
 export PATH := $(PATH):$(shell go env GOPATH)/bin
-export WHISPER_GO_DIR := $(CURDIR)/third_party/whisper.cpp/bindings/go
-export WHISPER_BUILD_DIR := $(WHISPER_GO_DIR)/build
-export C_INCLUDE_PATH := $(WHISPER_GO_DIR)/../../include:$(WHISPER_GO_DIR)/../..
-export LIBRARY_PATH := $(WHISPER_BUILD_DIR)
+export WHISPER_ROOT := $(CURDIR)/third_party/whisper.cpp
+export WHISPER_GO_DIR := $(WHISPER_ROOT)/bindings/go
+export C_INCLUDE_PATH := $(WHISPER_ROOT)/include:$(WHISPER_ROOT)/ggml/include
+export LIBRARY_PATH := $(WHISPER_ROOT)/build_go/src:$(WHISPER_ROOT)/build_go/ggml/src
+
+ifeq ($(shell uname -s),Darwin)
+export LIBRARY_PATH := $(LIBRARY_PATH):$(WHISPER_ROOT)/build_go/ggml/src/ggml-blas:$(WHISPER_ROOT)/build_go/ggml/src/ggml-metal
+export GGML_METAL_PATH_RESOURCES := $(WHISPER_ROOT)
+export CGO_LDFLAGS := -framework Foundation -framework Metal -framework MetalKit -framework Accelerate -framework CoreGraphics -lggml-metal -lggml-blas
+endif
 
 doctor:
 	wails doctor
@@ -12,9 +18,9 @@ doctor:
 dev:
 	wails dev
 
-test: test-frontend test-go
+test: test-go
 
-test-go: test-frontend
+test-go: build-whisper test-frontend
 	go test ./...
 
 frontend-install:
