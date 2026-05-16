@@ -16,8 +16,9 @@ type Manager struct {
 	dir     string
 	catalog []domain.ModelInfo
 
-	mu     sync.Mutex
-	cancel map[string]context.CancelFunc
+	mu       sync.Mutex
+	cancel   map[string]context.CancelFunc
+	inFlight map[string]struct{}
 }
 
 func NewManager(dir string, catalog []domain.ModelInfo) *Manager {
@@ -25,9 +26,10 @@ func NewManager(dir string, catalog []domain.ModelInfo) *Manager {
 	copy(catalogCopy, catalog)
 
 	return &Manager{
-		dir:     dir,
-		catalog: catalogCopy,
-		cancel:  make(map[string]context.CancelFunc),
+		dir:      dir,
+		catalog:  catalogCopy,
+		cancel:   make(map[string]context.CancelFunc),
+		inFlight: make(map[string]struct{}),
 	}
 }
 
@@ -70,11 +72,18 @@ func (m *Manager) Download(ctx context.Context, modelID string, progress func(do
 
 	downloadCtx, cancel := context.WithCancel(ctx)
 	m.mu.Lock()
+	if _, exists := m.inFlight[modelID]; exists {
+		m.mu.Unlock()
+		cancel()
+		return fmt.Errorf("model %q download already in progress", modelID)
+	}
+	m.inFlight[modelID] = struct{}{}
 	m.cancel[modelID] = cancel
 	m.mu.Unlock()
 	defer func() {
 		m.mu.Lock()
 		delete(m.cancel, modelID)
+		delete(m.inFlight, modelID)
 		m.mu.Unlock()
 		cancel()
 	}()
