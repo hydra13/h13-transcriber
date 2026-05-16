@@ -84,6 +84,16 @@ async function renderApp() {
   return render(<App />)
 }
 
+function deferred<T>() {
+  let resolve!: (value: T) => void
+  let reject!: (reason?: unknown) => void
+  const promise = new Promise<T>((promiseResolve, promiseReject) => {
+    resolve = promiseResolve
+    reject = promiseReject
+  })
+  return { promise, resolve, reject }
+}
+
 describe('App workflow', () => {
   beforeEach(() => {
     vi.clearAllMocks()
@@ -108,6 +118,26 @@ describe('App workflow', () => {
       jobId: 'job-1',
       session: completedSession,
     })
+
+    expect(await screen.findByDisplayValue('Completed transcript.')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /transcribe/i })).toBeEnabled()
+  })
+
+  it('keeps completion that arrives before Transcribe returns the job id', async () => {
+    const transcription = deferred<{ id: string }>()
+    mocks.Transcribe.mockReturnValue(transcription.promise)
+    await renderApp()
+
+    const transcribe = await screen.findByRole('button', { name: /transcribe/i })
+    await waitFor(() => expect(transcribe).toBeEnabled())
+    fireEvent.click(transcribe)
+    await waitFor(() => expect(mocks.Transcribe).toHaveBeenCalledWith(source, downloadedModel))
+
+    mocks.eventHandlers.get('transcription-complete')?.({
+      jobId: 'job-1',
+      session: completedSession,
+    })
+    transcription.resolve({ id: 'job-1' })
 
     expect(await screen.findByDisplayValue('Completed transcript.')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: /transcribe/i })).toBeEnabled()

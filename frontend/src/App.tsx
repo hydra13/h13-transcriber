@@ -21,6 +21,11 @@ import type {
   TranscriptionErrorEvent,
 } from './types'
 
+type TranscriptionTerminalEvent =
+  | TranscriptionCompleteEvent
+  | TranscriptionErrorEvent
+  | TranscriptionCanceledEvent
+
 function App() {
   const [source, setSource] = useState<AudioSource | null>(null)
   const [models, setModels] = useState<ModelInfo[]>([])
@@ -33,6 +38,7 @@ function App() {
   const [busy, setBusy] = useState(false)
   const [status, setStatus] = useState('Ready')
   const currentJobRef = useRef<string | null>(null)
+  const pendingTerminalEventsRef = useRef<Map<string, TranscriptionTerminalEvent>>(new Map())
 
   const refreshModels = useCallback(async () => {
     const next = await ListModels()
@@ -47,6 +53,39 @@ function App() {
       return next.find((model) => model.downloaded) ?? null
     })
   }, [])
+
+  const clearCurrentTranscription = useCallback(() => {
+    setBusy(false)
+    setCurrentJobId(null)
+    currentJobRef.current = null
+    setTranscriptionProgress(null)
+  }, [])
+
+  const handleTerminalEvent = useCallback(
+    (event: TranscriptionTerminalEvent) => {
+      const currentJob = currentJobRef.current
+      if (!currentJob || event.jobId !== currentJob) {
+        pendingTerminalEventsRef.current.set(event.jobId, event)
+        return
+      }
+
+      pendingTerminalEventsRef.current.delete(event.jobId)
+      if ('session' in event) {
+        setSession(event.session)
+        setSegments(event.session.edited)
+        clearCurrentTranscription()
+        setStatus('Transcription complete')
+        return
+      }
+      clearCurrentTranscription()
+      if ('error' in event) {
+        setStatus(`Transcription failed: ${event.error}`)
+        return
+      }
+      setStatus('Transcription canceled')
+    },
+    [clearCurrentTranscription],
+  )
 
   useEffect(() => {
     void refreshModels().catch((error) => setStatus(String(error)))
@@ -87,43 +126,20 @@ function App() {
         }
       }),
       onWailsEvent<TranscriptionCompleteEvent>('transcription-complete', (event) => {
-        if (event.jobId !== currentJobRef.current) {
-          return
-        }
-        setSession(event.session)
-        setSegments(event.session.edited)
-        setBusy(false)
-        setCurrentJobId(null)
-        currentJobRef.current = null
-        setTranscriptionProgress(null)
-        setStatus('Transcription complete')
+        handleTerminalEvent(event)
       }),
       onWailsEvent<TranscriptionErrorEvent>('transcription-error', (event) => {
-        if (event.jobId !== currentJobRef.current) {
-          return
-        }
-        setBusy(false)
-        setCurrentJobId(null)
-        currentJobRef.current = null
-        setTranscriptionProgress(null)
-        setStatus(`Transcription failed: ${event.error}`)
+        handleTerminalEvent(event)
       }),
       onWailsEvent<TranscriptionCanceledEvent>('transcription-canceled', (event) => {
-        if (event.jobId !== currentJobRef.current) {
-          return
-        }
-        setBusy(false)
-        setCurrentJobId(null)
-        currentJobRef.current = null
-        setTranscriptionProgress(null)
-        setStatus('Transcription canceled')
+        handleTerminalEvent(event)
       }),
     ]
 
     return () => {
       disposers.forEach((dispose) => dispose())
     }
-  }, [refreshModels])
+  }, [handleTerminalEvent, refreshModels])
 
   const canTranscribe = useMemo(() => Boolean(source && selectedModel?.downloaded), [source, selectedModel])
 
@@ -181,6 +197,11 @@ function App() {
       const job = await Transcribe(source, selectedModel)
       currentJobRef.current = job.id
       setCurrentJobId(job.id)
+      const pendingTerminalEvent = pendingTerminalEventsRef.current.get(job.id)
+      if (pendingTerminalEvent) {
+        handleTerminalEvent(pendingTerminalEvent)
+        return
+      }
       setTranscriptionProgress({ jobId: job.id, kind: 'transcription', progress: 0, message: 'Transcribing' })
       setStatus('Transcribing')
     } catch (error) {
