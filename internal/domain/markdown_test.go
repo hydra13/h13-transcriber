@@ -50,6 +50,36 @@ func TestRenderMarkdownUsesEditedSegmentsAndMetadata(t *testing.T) {
 	}
 }
 
+func TestRenderMarkdownFallsBackToTranscriptTitle(t *testing.T) {
+	session := TranscriptSession{
+		SourceName: "   ",
+	}
+
+	got := RenderMarkdown(session, time.Date(2026, 5, 16, 10, 30, 0, 0, time.UTC))
+
+	if !strings.HasPrefix(got, "# Transcript\n") {
+		t.Fatalf("markdown title = %q, want Transcript fallback:\n%s", strings.SplitN(got, "\n", 2)[0], got)
+	}
+}
+
+func TestRenderMarkdownEndsWithSingleTrailingNewline(t *testing.T) {
+	session := TranscriptSession{
+		SourceName: "empty.wav",
+		Edited: []TranscriptSegment{
+			{ID: "empty", StartMS: 0, EndMS: 1000, Text: "   "},
+		},
+	}
+
+	got := RenderMarkdown(session, time.Date(2026, 5, 16, 10, 30, 0, 0, time.UTC))
+
+	if !strings.HasSuffix(got, "\n") {
+		t.Fatalf("markdown does not end with a newline:\n%q", got)
+	}
+	if strings.HasSuffix(got, "\n\n") {
+		t.Fatalf("markdown ends with more than one trailing newline:\n%q", got)
+	}
+}
+
 func TestFormatTimestamp(t *testing.T) {
 	tests := map[int64]string{
 		-1000:   "00:00:00",

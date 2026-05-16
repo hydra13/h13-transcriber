@@ -12,9 +12,14 @@ func RenderMarkdown(session TranscriptSession, exportedAt time.Time) string {
 		segments = session.Edited
 	}
 
+	title := strings.TrimSpace(session.SourceName)
+	if title == "" {
+		title = "Transcript"
+	}
+
 	var builder strings.Builder
 	builder.WriteString("# ")
-	builder.WriteString(session.SourceName)
+	builder.WriteString(title)
 	builder.WriteString("\n\n")
 	builder.WriteString("Created: ")
 	builder.WriteString(exportedAt.Format("2006-01-02 15:04"))
@@ -45,7 +50,7 @@ func RenderMarkdown(session TranscriptSession, exportedAt time.Time) string {
 		builder.WriteString("\n")
 	}
 
-	return builder.String()
+	return strings.TrimRight(builder.String(), "\n") + "\n"
 }
 
 func FormatTimestamp(ms int64) string {
