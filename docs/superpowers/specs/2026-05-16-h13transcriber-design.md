@@ -72,17 +72,17 @@ Animate UI используется для кнопок, progress bar, modal/dia
 Go-слой предоставляет frontend-методы:
 
 - `ListModels() []ModelInfo`
-- `DownloadModel(modelID string) DownloadJob`
+- `DownloadModel(modelID string) error`
 - `CancelModelDownload(modelID string)`
 - `PickAudioFile() AudioSource`
 - `OpenAudioFile(path string) AudioSource`
 - `GetInitialInput() *AudioSource`
-- `Transcribe(request TranscriptionRequest) TranscriptionJob`
+- `Transcribe(source AudioSource, model ModelInfo) TranscriptionJob`
 - `CancelTranscription(jobID string)`
 - `SaveTranscript(session TranscriptSession)`
-- `ExportMarkdown(sessionID string, targetPath string) ExportResult`
+- `ExportMarkdown(session TranscriptSession) string`
 
-Прогресс загрузки и транскрипции отправляется в UI через Wails events. UI не опрашивает backend в цикле.
+Прогресс загрузки и транскрипции отправляется в UI через Wails events. `Transcribe` сразу возвращает `jobID`, а terminal events `transcription-complete`, `transcription-error` и `transcription-canceled` обновляют редактор без polling-циклов.
 
 ### TranscriptionEngine
 
@@ -121,11 +121,11 @@ type TranscriptionEngine interface {
 - Linux: `~/.local/share/H13Transcriber/models`
 - Windows: `%AppData%\\H13Transcriber\\models`
 
-Начальный каталог моделей берётся из подхода OpenSuperWhisper:
+Начальный каталог моделей использует multilingual `large-v3-turbo` из whisper.cpp в трёх quantization-профилях:
 
-- `Whisper V3 Large`: `ggml-large-v3-turbo.bin`, максимальное качество;
-- `Whisper V3 Medium`: `ggml-large-v3-turbo-q8_0.bin`, баланс скорости и качества;
-- `Whisper V3 Small`: `ggml-large-v3-turbo-q5_0.bin`, быстрый режим.
+- `Whisper Large v3 Turbo Q5`: `ggml-large-v3-turbo-q5_0.bin`, рекомендуемый быстрый старт;
+- `Whisper Large v3 Turbo Q8`: `ggml-large-v3-turbo-q8_0.bin`, более точный quantized-вариант;
+- `Whisper Large v3 Turbo`: `ggml-large-v3-turbo.bin`, полный Turbo-профиль без квантизации.
 
 Для интервью на русском не используем `tiny.en` как дефолтную модель. Пользователь должен явно скачать одну из мультиязычных моделей.
 
@@ -178,7 +178,7 @@ type TranscriptSegment struct {
 8. Backend собирает `TranscriptSegment` с таймкодами.
 9. UI показывает редактируемый результат.
 10. Пользователь правит текст или запускает повторную транскрипцию другой моделью.
-11. Export создаёт Markdown из отредактированных сегментов.
+11. Export передаёт отредактированную сессию в backend, backend открывает нативный save dialog и записывает Markdown-файл.
 
 ## Markdown export
 
@@ -189,7 +189,7 @@ type TranscriptSegment struct {
 
 Created: 2026-05-16 08:20
 Source: interview.mp3
-Model: Whisper V3 Medium
+Model: Whisper Large v3 Turbo Q8
 Engine: whisper.cpp
 
 ## Transcript
