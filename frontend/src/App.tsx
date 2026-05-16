@@ -1,27 +1,67 @@
-import {useState} from 'react';
-import logo from './assets/images/logo-universal.png';
+import {useEffect, useState} from 'react';
 import './App.css';
-import {Greet} from "../wailsjs/go/main/App";
+import {GetInitialInput, ListModels, PickAudioFile} from "../wailsjs/go/main/App";
+import {domain} from "../wailsjs/go/models";
 
 function App() {
-    const [resultText, setResultText] = useState("Please enter your name below 👇");
-    const [name, setName] = useState('');
-    const updateName = (e: any) => setName(e.target.value);
-    const updateResultText = (result: string) => setResultText(result);
+    const [source, setSource] = useState<domain.AudioSource | null>(null);
+    const [models, setModels] = useState<domain.ModelInfo[]>([]);
+    const [status, setStatus] = useState('Ready');
 
-    function greet() {
-        Greet(name).then(updateResultText);
+    useEffect(() => {
+        GetInitialInput()
+            .then((initial) => {
+                if (initial) {
+                    setSource(initial);
+                }
+            })
+            .catch((error) => setStatus(String(error)));
+
+        ListModels()
+            .then(setModels)
+            .catch((error) => setStatus(String(error)));
+    }, []);
+
+    async function pickAudio() {
+        try {
+            const picked = await PickAudioFile();
+            if (picked) {
+                setSource(picked);
+                setStatus('Audio loaded');
+            }
+        } catch (error) {
+            setStatus(String(error));
+        }
     }
 
     return (
-        <div id="App">
-            <img src={logo} id="logo" alt="logo"/>
-            <div id="result" className="result">{resultText}</div>
-            <div id="input" className="input-box">
-                <input id="name" className="input" onChange={updateName} autoComplete="off" name="input" type="text"/>
-                <button className="btn" onClick={greet}>Greet</button>
-            </div>
-        </div>
+        <main className="app-shell">
+            <section className="toolbar">
+                <div>
+                    <h1>H13Transcriber</h1>
+                    <p>{source ? source.name : 'Choose an MP3 or WAV file to begin.'}</p>
+                </div>
+                <button className="primary-button" onClick={pickAudio}>Open audio</button>
+            </section>
+
+            <section className="workspace">
+                <div className="panel">
+                    <h2>Models</h2>
+                    <ul>
+                        {models.map((model) => (
+                            <li key={model.id}>
+                                <span>{model.name}</span>
+                                <small>{model.downloaded ? 'Downloaded' : 'Not downloaded'}</small>
+                            </li>
+                        ))}
+                    </ul>
+                </div>
+                <div className="panel">
+                    <h2>Session</h2>
+                    <p>{source ? `${source.name} (${source.size} bytes)` : status}</p>
+                </div>
+            </section>
+        </main>
     )
 }
 
