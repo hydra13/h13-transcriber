@@ -94,7 +94,8 @@ function App() {
 
   useEffect(() => {
     void refreshModels().catch((error) => setStatus(String(error)))
-    void GetInitialInput()
+    void Promise.resolve()
+      .then(() => GetInitialInput())
       .then((initial) => {
         if (initial) {
           setSource(initial)
@@ -255,8 +256,8 @@ function App() {
         onTranscribe={handleTranscribe}
         onExport={handleExport}
       />
-      <div className="mx-auto grid max-w-7xl gap-4 p-4 lg:grid-cols-[360px_minmax(0,1fr)]">
-        <aside className="grid content-start gap-4">
+      <div className="mx-auto grid max-w-7xl grid-cols-[minmax(0,1fr)] gap-4 p-4 lg:grid-cols-[360px_minmax(0,1fr)]">
+        <aside className="grid min-w-0 content-start gap-4">
           <ImportPanel source={source} disabled={busy} onPick={handlePick} onDropPath={handleDropPath} />
           <ModelPanel
             models={models}
@@ -271,8 +272,8 @@ function App() {
           />
         </aside>
 
-        <section className="grid min-h-[620px] content-start gap-4 rounded-md border border-zinc-300 bg-white p-4">
-          <div className="flex flex-wrap items-start justify-between gap-4 border-b border-zinc-200 pb-4">
+        <section className="grid min-h-[620px] min-w-0 content-start gap-4 rounded-md border border-zinc-300 bg-white p-4">
+          <div className="flex min-w-0 max-w-full flex-wrap items-start justify-between gap-4 overflow-hidden border-b border-zinc-200 pb-4">
             <div className="min-w-0">
               <h1 className="truncate text-lg font-semibold text-zinc-950">
                 {source ? source.name : 'No audio selected'}
@@ -283,13 +284,13 @@ function App() {
                   : 'Choose or drop an audio file to begin.'}
               </p>
             </div>
-            <div className="flex min-w-52 items-center gap-2 rounded-md border border-zinc-200 bg-zinc-50 px-3 py-2 text-sm text-zinc-600">
+            <div className="flex min-w-0 w-full max-w-full items-center gap-2 rounded-md border border-zinc-200 bg-zinc-50 px-3 py-2 text-sm text-zinc-600 sm:w-auto sm:min-w-52">
               {busy ? (
                 <Activity className="size-4 shrink-0 text-emerald-600" aria-hidden="true" />
               ) : (
                 <AlertCircle className="size-4 shrink-0 text-zinc-500" aria-hidden="true" />
               )}
-              <span className="truncate">{status}</span>
+              <span className="min-w-0 truncate">{status}</span>
             </div>
           </div>
 

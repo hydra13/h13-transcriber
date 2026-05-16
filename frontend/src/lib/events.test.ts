@@ -24,4 +24,13 @@ describe('onWailsEvent', () => {
     expect(handler).toHaveBeenCalledWith({ jobId: 'job-1' })
     expect(unsubscribe).toHaveBeenCalledOnce()
   })
+
+  it('returns a noop disposer when the Wails runtime is unavailable', async () => {
+    EventsOn.mockImplementationOnce(() => {
+      throw new Error('runtime unavailable')
+    })
+    const { onWailsEvent } = await import('./events')
+
+    expect(() => onWailsEvent('transcription-progress', vi.fn())()).not.toThrow()
+  })
 })

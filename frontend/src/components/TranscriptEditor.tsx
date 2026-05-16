@@ -9,14 +9,17 @@ type Props = {
 export function TranscriptEditor({ segments, onChange }: Props) {
   if (segments.length === 0) {
     return (
-      <section className="rounded-md border border-zinc-200 bg-white p-6 text-sm text-zinc-500">
+      <section className="min-w-0 max-w-full rounded-md border border-zinc-200 bg-white p-6 text-sm text-zinc-500">
         Transcript will appear here.
       </section>
     )
   }
 
   return (
-    <section aria-label="Transcript editor" className="grid max-h-[620px] gap-2 overflow-auto rounded-md border border-zinc-200 bg-white p-3">
+    <section
+      aria-label="Transcript editor"
+      className="grid min-w-0 max-w-full max-h-[620px] gap-2 overflow-auto rounded-md border border-zinc-200 bg-white p-3"
+    >
       {segments.map((segment, index) => {
         const timestamp = `${formatTimestamp(segment.startMs)} - ${formatTimestamp(segment.endMs)}`
 

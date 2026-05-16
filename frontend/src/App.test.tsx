@@ -109,6 +109,16 @@ describe('App workflow', () => {
     mocks.Transcribe.mockResolvedValue({ id: 'job-1' })
   })
 
+  it('renders a status message if the Wails startup API is unavailable', async () => {
+    mocks.GetInitialInput.mockImplementation(() => {
+      throw new Error('wails unavailable')
+    })
+
+    await renderApp()
+
+    expect(await screen.findByText('Error: wails unavailable')).toBeInTheDocument()
+  })
+
   it('selects a downloaded model by default and completes transcription from Wails events', async () => {
     await renderApp()
 
