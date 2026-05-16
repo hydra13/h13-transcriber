@@ -10,7 +10,6 @@ import (
 type TranscriptionOptions struct {
 	Language           string
 	TranslateToEnglish bool
-	SuppressBlank      bool
 	UseBeamSearch      bool
 	BeamSize           int
 	InitialPrompt      string

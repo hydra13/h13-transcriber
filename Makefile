@@ -9,7 +9,7 @@ export LIBRARY_PATH := $(WHISPER_ROOT)/build_go/src:$(WHISPER_ROOT)/build_go/ggm
 ifeq ($(shell uname -s),Darwin)
 export LIBRARY_PATH := $(LIBRARY_PATH):$(WHISPER_ROOT)/build_go/ggml/src/ggml-blas:$(WHISPER_ROOT)/build_go/ggml/src/ggml-metal
 export GGML_METAL_PATH_RESOURCES := $(WHISPER_ROOT)
-export CGO_LDFLAGS := -framework Foundation -framework Metal -framework MetalKit -framework Accelerate -framework CoreGraphics -lggml-metal -lggml-blas
+export CGO_LDFLAGS := -framework Foundation -framework Metal -framework MetalKit -framework Accelerate -framework CoreGraphics
 endif
 
 doctor:
@@ -18,9 +18,9 @@ doctor:
 dev:
 	wails dev
 
-test: test-go
+test: build-whisper test-frontend test-go
 
-test-go: build-whisper test-frontend
+test-go: build-whisper
 	go test ./...
 
 frontend-install:

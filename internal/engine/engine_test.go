@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"reflect"
+	"strings"
 	"testing"
 
 	"H13Transcriber/internal/audio"
@@ -67,6 +68,26 @@ func TestFakeEngineTranscribeEmitsProgress(t *testing.T) {
 	}
 	if events[0].Kind != "transcription" || events[0].Progress != 1 {
 		t.Fatalf("progress event = %#v, want transcription progress 1", events[0])
+	}
+}
+
+func TestValidatePCMInputRejectsEmptySamples(t *testing.T) {
+	err := validatePCMInput(audio.PCMInput{SampleRate: whisper.SampleRate})
+	if err == nil {
+		t.Fatal("validatePCMInput() error = nil, want error")
+	}
+	if !strings.Contains(err.Error(), "samples") {
+		t.Fatalf("validatePCMInput() error = %q, want samples message", err)
+	}
+}
+
+func TestValidatePCMInputRejectsWrongSampleRate(t *testing.T) {
+	err := validatePCMInput(audio.PCMInput{Samples: []float32{0}, SampleRate: 44100})
+	if err == nil {
+		t.Fatal("validatePCMInput() error = nil, want error")
+	}
+	if !strings.Contains(err.Error(), "sample rate") || !strings.Contains(err.Error(), "16000") {
+		t.Fatalf("validatePCMInput() error = %q, want sample rate 16000 message", err)
 	}
 }
 

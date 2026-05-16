@@ -20,6 +20,8 @@ type WhisperEngine struct {
 	model   *whisper.Context
 }
 
+var whisperFullMu sync.Mutex
+
 var _ TranscriptionEngine = (*WhisperEngine)(nil)
 
 func NewWhisperEngine() *WhisperEngine {
@@ -63,6 +65,9 @@ func (engine *WhisperEngine) Transcribe(ctx context.Context, input audio.PCMInpu
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
+	if err := validatePCMInput(input); err != nil {
+		return nil, err
+	}
 
 	engine.mu.Lock()
 	defer engine.mu.Unlock()
@@ -78,6 +83,11 @@ func (engine *WhisperEngine) Transcribe(ctx context.Context, input audio.PCMInpu
 	}
 
 	emitProgress(progress, 0, "starting transcription")
+	whisperFullMu.Lock()
+	defer whisperFullMu.Unlock()
+
+	// The public Go binding currently exposes encoder-begin and progress callbacks only.
+	// Map ctx.Err() after Whisper_full returns so caller-visible cancellation stays explicit.
 	err := engine.model.Whisper_full(
 		params,
 		input.Samples,
@@ -113,6 +123,16 @@ func (engine *WhisperEngine) Close() error {
 	engine.model.Whisper_free()
 	engine.model = nil
 	engine.modelID = ""
+	return nil
+}
+
+func validatePCMInput(input audio.PCMInput) error {
+	if len(input.Samples) == 0 {
+		return errors.New("pcm samples are required")
+	}
+	if input.SampleRate != whisper.SampleRate {
+		return fmt.Errorf("pcm sample rate must be %d Hz, got %d Hz", whisper.SampleRate, input.SampleRate)
+	}
 	return nil
 }
 
