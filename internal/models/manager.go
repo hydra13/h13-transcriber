@@ -62,14 +62,6 @@ func (m *Manager) Download(ctx context.Context, modelID string, progress func(do
 		return fmt.Errorf("create model dir: %w", err)
 	}
 
-	target := filepath.Join(m.dir, model.FileName)
-	if _, err := os.Stat(target); err == nil {
-		emitProgress(progress, modelID, model.Name, 1)
-		return nil
-	} else if !os.IsNotExist(err) {
-		return fmt.Errorf("stat model %q: %w", modelID, err)
-	}
-
 	downloadCtx, cancel := context.WithCancel(ctx)
 	m.mu.Lock()
 	if _, exists := m.inFlight[modelID]; exists {
@@ -87,6 +79,14 @@ func (m *Manager) Download(ctx context.Context, modelID string, progress func(do
 		m.mu.Unlock()
 		cancel()
 	}()
+
+	target := filepath.Join(m.dir, model.FileName)
+	if _, err := os.Stat(target); err == nil {
+		emitProgress(progress, modelID, model.Name, 1)
+		return nil
+	} else if !os.IsNotExist(err) {
+		return fmt.Errorf("stat model %q: %w", modelID, err)
+	}
 
 	req, err := http.NewRequestWithContext(downloadCtx, http.MethodGet, model.URL, nil)
 	if err != nil {

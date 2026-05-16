@@ -145,6 +145,55 @@ func TestDownloadRejectsDuplicateInFlight(t *testing.T) {
 	}
 }
 
+func TestDownloadRejectsDuplicateWhenTargetAppearsWhileInFlight(t *testing.T) {
+	dir := t.TempDir()
+	requestStarted := make(chan struct{})
+	releaseRequest := make(chan struct{})
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		close(requestStarted)
+		<-releaseRequest
+		if _, err := w.Write([]byte("downloaded-model")); err != nil {
+			t.Logf("write response: %v", err)
+		}
+	}))
+	defer server.Close()
+
+	model := domain.ModelInfo{
+		ID:       "small",
+		Name:     "Small",
+		FileName: "ggml-small.bin",
+		URL:      server.URL,
+	}
+	manager := NewManager(dir, []domain.ModelInfo{model})
+
+	firstDone := make(chan error, 1)
+	go func() {
+		firstDone <- manager.Download(context.Background(), "small", nil)
+	}()
+	waitForSignal(t, requestStarted, "first request to start")
+
+	// This guards the TOCTOU ordering: once a model is reserved as in-flight,
+	// duplicate callers must not make their decision from the target file state.
+	target := filepath.Join(dir, model.FileName)
+	if err := os.WriteFile(target, []byte("appeared"), 0o644); err != nil {
+		close(releaseRequest)
+		<-firstDone
+		t.Fatalf("write appeared target: %v", err)
+	}
+
+	secondErr := manager.Download(context.Background(), "small", nil)
+	if secondErr == nil || !strings.Contains(secondErr.Error(), `model "small" download already in progress`) {
+		close(releaseRequest)
+		<-firstDone
+		t.Fatalf("expected already in progress error, got %v", secondErr)
+	}
+
+	close(releaseRequest)
+	if err := waitForResult(t, firstDone, "first download to finish"); err != nil {
+		t.Fatalf("first download: %v", err)
+	}
+}
+
 func TestCancelDownloadStopsRequestAndRemovesFiles(t *testing.T) {
 	dir := t.TempDir()
 	requestStarted := make(chan struct{})
