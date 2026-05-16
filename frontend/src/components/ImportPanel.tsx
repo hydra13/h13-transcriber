@@ -9,6 +9,7 @@ type FileWithPath = File & {
 
 type Props = {
   source: AudioSource | null
+  disabled?: boolean
   onPick: () => void
   onDropPath: (path: string) => void
 }
@@ -18,7 +19,7 @@ function getDroppedPath(file: File | null): string | null {
   return candidate?.path || null
 }
 
-export function ImportPanel({ source, onPick, onDropPath }: Props) {
+export function ImportPanel({ source, disabled = false, onPick, onDropPath }: Props) {
   return (
     <section
       aria-label="Audio import"
@@ -26,6 +27,9 @@ export function ImportPanel({ source, onPick, onDropPath }: Props) {
       onDragOver={(event) => event.preventDefault()}
       onDrop={(event) => {
         event.preventDefault()
+        if (disabled) {
+          return
+        }
         const path = getDroppedPath(event.dataTransfer.files.item(0))
         if (path) {
           onDropPath(path)
@@ -41,7 +45,7 @@ export function ImportPanel({ source, onPick, onDropPath }: Props) {
           {source ? source.path : 'or choose a file manually'}
         </div>
       </div>
-      <Button type="button" onClick={onPick}>
+      <Button type="button" disabled={disabled} onClick={onPick}>
         Choose file
       </Button>
     </section>

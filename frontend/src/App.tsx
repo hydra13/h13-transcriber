@@ -38,6 +38,7 @@ function App() {
   const [busy, setBusy] = useState(false)
   const [status, setStatus] = useState('Ready')
   const currentJobRef = useRef<string | null>(null)
+  const isStartingTranscriptionRef = useRef(false)
   const pendingTerminalEventsRef = useRef<Map<string, TranscriptionTerminalEvent>>(new Map())
 
   const refreshModels = useCallback(async () => {
@@ -65,7 +66,9 @@ function App() {
     (event: TranscriptionTerminalEvent) => {
       const currentJob = currentJobRef.current
       if (!currentJob || event.jobId !== currentJob) {
-        pendingTerminalEventsRef.current.set(event.jobId, event)
+        if (isStartingTranscriptionRef.current) {
+          pendingTerminalEventsRef.current.set(event.jobId, event)
+        }
         return
       }
 
@@ -188,6 +191,8 @@ function App() {
       return
     }
 
+    pendingTerminalEventsRef.current.clear()
+    isStartingTranscriptionRef.current = true
     setBusy(true)
     setSession(null)
     setSegments([])
@@ -197,14 +202,19 @@ function App() {
       const job = await Transcribe(source, selectedModel)
       currentJobRef.current = job.id
       setCurrentJobId(job.id)
+      isStartingTranscriptionRef.current = false
       const pendingTerminalEvent = pendingTerminalEventsRef.current.get(job.id)
       if (pendingTerminalEvent) {
+        pendingTerminalEventsRef.current.clear()
         handleTerminalEvent(pendingTerminalEvent)
         return
       }
+      pendingTerminalEventsRef.current.clear()
       setTranscriptionProgress({ jobId: job.id, kind: 'transcription', progress: 0, message: 'Transcribing' })
       setStatus('Transcribing')
     } catch (error) {
+      isStartingTranscriptionRef.current = false
+      pendingTerminalEventsRef.current.clear()
       currentJobRef.current = null
       setCurrentJobId(null)
       setBusy(false)
@@ -228,11 +238,12 @@ function App() {
       />
       <div className="mx-auto grid max-w-7xl gap-4 p-4 lg:grid-cols-[360px_minmax(0,1fr)]">
         <aside className="grid content-start gap-4">
-          <ImportPanel source={source} onPick={handlePick} onDropPath={handleDropPath} />
+          <ImportPanel source={source} disabled={busy} onPick={handlePick} onDropPath={handleDropPath} />
           <ModelPanel
             models={models}
             selected={selectedModel}
             progress={modelProgress}
+            disabled={busy || Boolean(modelProgress)}
             onSelect={(model) => {
               setSelectedModel(model)
               setStatus(`${model.name} selected`)

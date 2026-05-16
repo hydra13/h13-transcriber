@@ -143,6 +143,35 @@ describe('App workflow', () => {
     expect(screen.getByRole('button', { name: /transcribe/i })).toBeEnabled()
   })
 
+  it('does not allow source changes while transcription is running', async () => {
+    const transcription = deferred<{ id: string }>()
+    mocks.Transcribe.mockReturnValue(transcription.promise)
+    await renderApp()
+
+    const transcribe = await screen.findByRole('button', { name: /transcribe/i })
+    await waitFor(() => expect(transcribe).toBeEnabled())
+    fireEvent.click(transcribe)
+
+    expect(await screen.findByRole('button', { name: /choose file/i })).toBeDisabled()
+    fireEvent.click(screen.getByRole('button', { name: /choose file/i }))
+
+    expect(mocks.PickAudioFile).not.toHaveBeenCalled()
+  })
+
+  it('ignores terminal events that arrive outside the pending job-start window', async () => {
+    await renderApp()
+    const transcribe = await screen.findByRole('button', { name: /transcribe/i })
+    await waitFor(() => expect(transcribe).toBeEnabled())
+
+    mocks.eventHandlers.get('transcription-complete')?.({
+      jobId: 'stale-job',
+      session: completedSession,
+    })
+
+    expect(screen.queryByDisplayValue('Completed transcript.')).not.toBeInTheDocument()
+    expect(transcribe).toBeEnabled()
+  })
+
   it('refreshes model status after a download reaches completion', async () => {
     mocks.ListModels
       .mockResolvedValueOnce([missingModel])
@@ -160,5 +189,21 @@ describe('App workflow', () => {
 
     await waitFor(() => expect(mocks.ListModels).toHaveBeenCalledTimes(2))
     expect(await screen.findByRole('button', { name: /selected base/i })).toBeInTheDocument()
+  })
+
+  it('serializes model downloads in the UI while one download is active', async () => {
+    const anotherMissingModel = {
+      ...missingModel,
+      id: 'small',
+      name: 'Small',
+    }
+    mocks.ListModels.mockResolvedValue([missingModel, anotherMissingModel])
+    mocks.GetInitialInput.mockResolvedValue(null)
+
+    await renderApp()
+    fireEvent.click(await screen.findByRole('button', { name: /download base/i }))
+
+    expect(screen.getByRole('button', { name: /download base/i })).toBeDisabled()
+    expect(screen.getByRole('button', { name: /download small/i })).toBeDisabled()
   })
 })

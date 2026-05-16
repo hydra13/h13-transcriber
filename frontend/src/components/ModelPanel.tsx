@@ -8,11 +8,12 @@ type Props = {
   models: ModelInfo[]
   selected: ModelInfo | null
   progress: ProgressEvent | null
+  disabled?: boolean
   onSelect: (model: ModelInfo) => void
   onDownload: (model: ModelInfo) => void
 }
 
-export function ModelPanel({ models, selected, progress, onSelect, onDownload }: Props) {
+export function ModelPanel({ models, selected, progress, disabled = false, onSelect, onDownload }: Props) {
   if (models.length === 0) {
     return (
       <section className="rounded-md border border-zinc-200 bg-white p-4 text-sm text-zinc-500">
@@ -38,6 +39,7 @@ export function ModelPanel({ models, selected, progress, onSelect, onDownload }:
                 <Button
                   aria-label={isSelected ? `Selected ${model.name}` : `Select ${model.name}`}
                   className={isSelected ? 'border-emerald-500 text-emerald-700' : ''}
+                  disabled={disabled}
                   onClick={() => onSelect(model)}
                 >
                   {isSelected && <Check className="size-4" aria-hidden="true" />}
@@ -46,7 +48,7 @@ export function ModelPanel({ models, selected, progress, onSelect, onDownload }:
               ) : (
                 <Button
                   aria-label={`Download ${model.name}`}
-                  disabled={Boolean(activeProgress)}
+                  disabled={disabled || Boolean(activeProgress)}
                   onClick={() => onDownload(model)}
                 >
                   <Download className="size-4" aria-hidden="true" />

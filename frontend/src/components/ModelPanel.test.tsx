@@ -65,4 +65,28 @@ describe('ModelPanel', () => {
 
     expect(screen.getByRole('progressbar', { name: /downloading base/i })).toHaveAttribute('aria-valuenow', '42')
   })
+
+  it('disables model actions when locked', () => {
+    const onSelect = vi.fn()
+    const onDownload = vi.fn()
+
+    render(
+      <ModelPanel
+        models={[downloadedModel, missingModel]}
+        selected={downloadedModel}
+        progress={null}
+        disabled
+        onSelect={onSelect}
+        onDownload={onDownload}
+      />,
+    )
+
+    fireEvent.click(screen.getByRole('button', { name: /selected tiny/i }))
+    fireEvent.click(screen.getByRole('button', { name: /download base/i }))
+
+    expect(screen.getByRole('button', { name: /selected tiny/i })).toBeDisabled()
+    expect(screen.getByRole('button', { name: /download base/i })).toBeDisabled()
+    expect(onSelect).not.toHaveBeenCalled()
+    expect(onDownload).not.toHaveBeenCalled()
+  })
 })
