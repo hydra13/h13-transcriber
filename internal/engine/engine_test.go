@@ -30,6 +30,31 @@ func TestFakeEngineTranscribeReturnsConfiguredSegments(t *testing.T) {
 	}
 }
 
+func TestFakeEngineCopiesSegments(t *testing.T) {
+	source := []domain.TranscriptSegment{{ID: "segment-001", Text: "original"}}
+
+	engine := NewFakeEngine(source)
+	source[0].Text = "mutated source"
+
+	got, err := engine.Transcribe(context.Background(), audio.PCMInput{}, TranscriptionOptions{}, nil)
+	if err != nil {
+		t.Fatalf("Transcribe returned error: %v", err)
+	}
+	if got[0].Text != "original" {
+		t.Fatalf("Transcribe()[0].Text = %q, want %q", got[0].Text, "original")
+	}
+
+	got[0].Text = "mutated result"
+
+	got, err = engine.Transcribe(context.Background(), audio.PCMInput{}, TranscriptionOptions{}, nil)
+	if err != nil {
+		t.Fatalf("Transcribe returned error: %v", err)
+	}
+	if got[0].Text != "original" {
+		t.Fatalf("Transcribe()[0].Text after result mutation = %q, want %q", got[0].Text, "original")
+	}
+}
+
 func TestFakeEngineLoadModelReturnsContextError(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
