@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"runtime"
 	"strings"
 	"sync"
@@ -12,13 +11,13 @@ import (
 	"H13Transcriber/internal/audio"
 	"H13Transcriber/internal/domain"
 
-	whisper "github.com/ggerganov/whisper.cpp/bindings/go/pkg/whisper"
+	whisper "github.com/ggerganov/whisper.cpp/bindings/go"
 )
 
 type WhisperEngine struct {
 	mu      sync.Mutex
 	modelID string
-	model   whisper.Model
+	model   *whisper.Context
 }
 
 var _ TranscriptionEngine = (*WhisperEngine)(nil)
@@ -46,16 +45,13 @@ func (engine *WhisperEngine) LoadModel(ctx context.Context, model domain.ModelIn
 		return nil
 	}
 
-	loaded, err := whisper.New(model.Path)
-	if err != nil {
-		return fmt.Errorf("load whisper model %q: %w", model.Path, err)
+	loaded := whisper.Whisper_init(model.Path)
+	if loaded == nil {
+		return fmt.Errorf("load whisper model %q: unable to load model", model.Path)
 	}
 
 	if engine.model != nil {
-		if err := engine.model.Close(); err != nil {
-			loaded.Close()
-			return fmt.Errorf("close previous whisper model: %w", err)
-		}
+		engine.model.Whisper_free()
 	}
 
 	engine.model = loaded
@@ -75,17 +71,15 @@ func (engine *WhisperEngine) Transcribe(ctx context.Context, input audio.PCMInpu
 		return nil, errors.New("whisper model is not loaded")
 	}
 
-	whisperContext, err := engine.model.NewContext()
-	if err != nil {
-		return nil, fmt.Errorf("create whisper context: %w", err)
-	}
-
-	if err := applyOptions(whisperContext, options); err != nil {
+	params := engine.model.Whisper_full_default_params(samplingStrategy(options))
+	applyDefaultParams(&params)
+	if err := applyOptions(engine.model, &params, options); err != nil {
 		return nil, err
 	}
 
 	emitProgress(progress, 0, "starting transcription")
-	err = whisperContext.Process(
+	err := engine.model.Whisper_full(
+		params,
 		input.Samples,
 		func() bool {
 			return ctx.Err() == nil
@@ -102,10 +96,7 @@ func (engine *WhisperEngine) Transcribe(ctx context.Context, input audio.PCMInpu
 		return nil, fmt.Errorf("process whisper audio: %w", err)
 	}
 
-	segments, err := collectSegments(whisperContext)
-	if err != nil {
-		return nil, err
-	}
+	segments := collectSegments(engine.model)
 	emitProgress(progress, 1, "transcription complete")
 
 	return segments, nil
@@ -119,35 +110,67 @@ func (engine *WhisperEngine) Close() error {
 		return nil
 	}
 
-	err := engine.model.Close()
+	engine.model.Whisper_free()
 	engine.model = nil
 	engine.modelID = ""
-	return err
+	return nil
 }
 
-func applyOptions(ctx whisper.Context, options TranscriptionOptions) error {
+func applyDefaultParams(params *whisper.Params) {
+	params.SetTranslate(false)
+	params.SetPrintSpecial(false)
+	params.SetPrintProgress(false)
+	params.SetPrintRealtime(false)
+	params.SetPrintTimestamps(false)
+	params.SetThreads(runtime.NumCPU())
+	params.SetNoContext(true)
+}
+
+func applyOptions(model *whisper.Context, params *whisper.Params, options TranscriptionOptions) error {
 	language := normalizeLanguage(options.Language)
-	if err := ctx.SetLanguage(language); err != nil {
-		return fmt.Errorf("set whisper language %q: %w", language, err)
+	if language == "auto" {
+		if err := params.SetLanguage(-1); err != nil {
+			return fmt.Errorf("set whisper language %q: %w", language, err)
+		}
+	} else {
+		languageID := model.Whisper_lang_id(language)
+		if languageID < 0 {
+			return fmt.Errorf("unsupported whisper language %q", language)
+		}
+		if err := params.SetLanguage(languageID); err != nil {
+			return fmt.Errorf("set whisper language %q: %w", language, err)
+		}
 	}
 
-	ctx.SetTranslate(options.TranslateToEnglish)
-	ctx.SetThreads(uint(runtime.NumCPU()))
+	params.SetTranslate(options.TranslateToEnglish)
+	params.SetThreads(runtime.NumCPU())
 
 	if prompt := strings.TrimSpace(options.InitialPrompt); prompt != "" {
-		ctx.SetInitialPrompt(prompt)
+		params.SetInitialPrompt(prompt)
 	}
 
-	if options.UseBeamSearch {
-		beamSize := options.BeamSize
-		if beamSize <= 0 {
-			beamSize = 5
-		}
-		// The high-level Go binding creates greedy contexts and only exposes beam size.
-		ctx.SetBeamSize(beamSize)
+	if size := beamSize(options); size > 0 {
+		params.SetBeamSize(size)
 	}
 
 	return nil
+}
+
+func samplingStrategy(options TranscriptionOptions) whisper.SamplingStrategy {
+	if options.UseBeamSearch {
+		return whisper.SAMPLING_BEAM_SEARCH
+	}
+	return whisper.SAMPLING_GREEDY
+}
+
+func beamSize(options TranscriptionOptions) int {
+	if !options.UseBeamSearch {
+		return 0
+	}
+	if options.BeamSize > 0 {
+		return options.BeamSize
+	}
+	return 5
 }
 
 func normalizeLanguage(language string) string {
@@ -157,25 +180,19 @@ func normalizeLanguage(language string) string {
 	return "auto"
 }
 
-func collectSegments(ctx whisper.Context) ([]domain.TranscriptSegment, error) {
-	var segments []domain.TranscriptSegment
+func collectSegments(ctx *whisper.Context) []domain.TranscriptSegment {
+	segments := make([]domain.TranscriptSegment, 0, ctx.Whisper_full_n_segments())
 
-	for {
-		segment, err := ctx.NextSegment()
-		if errors.Is(err, io.EOF) {
-			return segments, nil
-		}
-		if err != nil {
-			return nil, fmt.Errorf("read whisper segment: %w", err)
-		}
-
+	for i := 0; i < ctx.Whisper_full_n_segments(); i++ {
 		segments = append(segments, domain.TranscriptSegment{
 			ID:      fmt.Sprintf("segment-%03d", len(segments)+1),
-			StartMS: segment.Start.Milliseconds(),
-			EndMS:   segment.End.Milliseconds(),
-			Text:    strings.TrimSpace(segment.Text),
+			StartMS: ctx.Whisper_full_get_segment_t0(i) * 10,
+			EndMS:   ctx.Whisper_full_get_segment_t1(i) * 10,
+			Text:    strings.TrimSpace(ctx.Whisper_full_get_segment_text(i)),
 		})
 	}
+
+	return segments
 }
 
 func emitProgress(progress func(domain.ProgressEvent), value float64, message string) {

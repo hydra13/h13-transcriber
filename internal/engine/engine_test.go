@@ -8,6 +8,8 @@ import (
 
 	"H13Transcriber/internal/audio"
 	"H13Transcriber/internal/domain"
+
+	whisper "github.com/ggerganov/whisper.cpp/bindings/go"
 )
 
 func TestFakeEngineTranscribeReturnsConfiguredSegments(t *testing.T) {
@@ -83,6 +85,46 @@ func TestNormalizeLanguageDefaultsBlankToAuto(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			if got := normalizeLanguage(tt.language); got != tt.want {
 				t.Fatalf("normalizeLanguage(%q) = %q, want %q", tt.language, got, tt.want)
+			}
+		})
+	}
+}
+
+func TestSamplingStrategyUsesBeamSearchWhenRequested(t *testing.T) {
+	tests := []struct {
+		name    string
+		options TranscriptionOptions
+		want    whisper.SamplingStrategy
+	}{
+		{name: "default greedy", options: TranscriptionOptions{}, want: whisper.SAMPLING_GREEDY},
+		{name: "beam search", options: TranscriptionOptions{UseBeamSearch: true}, want: whisper.SAMPLING_BEAM_SEARCH},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := samplingStrategy(tt.options); got != tt.want {
+				t.Fatalf("samplingStrategy() = %v, want %v", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestBeamSizeDefaultsWhenBeamSearchEnabled(t *testing.T) {
+	tests := []struct {
+		name    string
+		options TranscriptionOptions
+		want    int
+	}{
+		{name: "disabled", options: TranscriptionOptions{}, want: 0},
+		{name: "default", options: TranscriptionOptions{UseBeamSearch: true}, want: 5},
+		{name: "negative", options: TranscriptionOptions{UseBeamSearch: true, BeamSize: -1}, want: 5},
+		{name: "explicit", options: TranscriptionOptions{UseBeamSearch: true, BeamSize: 8}, want: 8},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := beamSize(tt.options); got != tt.want {
+				t.Fatalf("beamSize() = %d, want %d", got, tt.want)
 			}
 		})
 	}
