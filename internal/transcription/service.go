@@ -78,8 +78,11 @@ func (service *Service) Transcribe(ctx context.Context, request Request, progres
 	return session, nil
 }
 
-func (service *Service) Close() error {
-	release, err := service.acquireEngine(context.Background())
+func (service *Service) Close(ctx context.Context) error {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	release, err := service.acquireEngine(ctx)
 	if err != nil {
 		return err
 	}

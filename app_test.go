@@ -2,6 +2,8 @@ package main
 
 import (
 	"context"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"sync"
@@ -9,6 +11,7 @@ import (
 	"time"
 
 	"H13Transcriber/internal/domain"
+	"H13Transcriber/internal/models"
 	"H13Transcriber/internal/transcription"
 )
 
@@ -148,7 +151,7 @@ func (service *blockingTranscriptionService) Transcribe(ctx context.Context, _ t
 	}
 }
 
-func (service *blockingTranscriptionService) Close() error {
+func (service *blockingTranscriptionService) Close(context.Context) error {
 	close(service.release)
 	return nil
 }
@@ -207,7 +210,7 @@ func (service *shutdownAwareTranscriptionService) Transcribe(ctx context.Context
 	return domain.TranscriptSession{}, ctx.Err()
 }
 
-func (service *shutdownAwareTranscriptionService) Close() error {
+func (service *shutdownAwareTranscriptionService) Close(context.Context) error {
 	select {
 	case <-service.done:
 	default:
@@ -253,6 +256,176 @@ func TestAppShutdownCancelsJobsAndWaitsBeforeClosingService(t *testing.T) {
 	case <-service.closed:
 	default:
 		t.Fatal("shutdown() did not close transcription service")
+	}
+}
+
+type cancellationIgnoringTranscriptionService struct {
+	started chan context.Context
+	release chan struct{}
+}
+
+func newCancellationIgnoringTranscriptionService() *cancellationIgnoringTranscriptionService {
+	return &cancellationIgnoringTranscriptionService{
+		started: make(chan context.Context, 1),
+		release: make(chan struct{}),
+	}
+}
+
+func (service *cancellationIgnoringTranscriptionService) Transcribe(ctx context.Context, _ transcription.Request, _ func(domain.ProgressEvent)) (domain.TranscriptSession, error) {
+	service.started <- ctx
+	<-service.release
+	return domain.TranscriptSession{ID: "session-001"}, nil
+}
+
+func (service *cancellationIgnoringTranscriptionService) Close(ctx context.Context) error {
+	<-ctx.Done()
+	return ctx.Err()
+}
+
+func TestAppShutdownDoesNotBlockForeverWhenJobIgnoresCancellationAndServiceCloseTimesOut(t *testing.T) {
+	service := newCancellationIgnoringTranscriptionService()
+	app := NewApp("")
+	app.ctx = context.Background()
+	app.service = service
+	app.emitEvent = func(context.Context, string, ...interface{}) {}
+	app.jobWaitTimeout = 20 * time.Millisecond
+	app.serviceCloseTimeout = 20 * time.Millisecond
+
+	if _, err := app.Transcribe(domain.AudioSource{Path: "sample.wav"}, domain.ModelInfo{ID: "tiny"}); err != nil {
+		t.Fatal(err)
+	}
+
+	select {
+	case <-service.started:
+	case <-time.After(time.Second):
+		t.Fatal("Transcribe() did not start service in background")
+	}
+
+	started := time.Now()
+	app.shutdown(context.Background())
+	if elapsed := time.Since(started); elapsed > 250*time.Millisecond {
+		t.Fatalf("shutdown() took %s, want bounded shutdown despite stuck job and service close", elapsed)
+	}
+
+	close(service.release)
+	if !app.waitForJobs(time.Second) {
+		t.Fatal("transcription job did not finish after release")
+	}
+}
+
+type startRecordingTranscriptionService struct {
+	started chan struct{}
+}
+
+func newStartRecordingTranscriptionService() *startRecordingTranscriptionService {
+	return &startRecordingTranscriptionService{started: make(chan struct{}, 1)}
+}
+
+func (service *startRecordingTranscriptionService) Transcribe(context.Context, transcription.Request, func(domain.ProgressEvent)) (domain.TranscriptSession, error) {
+	service.started <- struct{}{}
+	return domain.TranscriptSession{ID: "session-001"}, nil
+}
+
+func (service *startRecordingTranscriptionService) Close(context.Context) error {
+	return nil
+}
+
+func TestAppTranscribeReturnsErrorAfterShutdownBeginsAndDoesNotStartJob(t *testing.T) {
+	service := newStartRecordingTranscriptionService()
+	app := NewApp("")
+	app.ctx = context.Background()
+	app.service = service
+	app.emitEvent = func(context.Context, string, ...interface{}) {}
+	app.jobWaitTimeout = time.Millisecond
+	app.serviceCloseTimeout = time.Millisecond
+
+	app.shutdown(context.Background())
+
+	job, err := app.Transcribe(domain.AudioSource{Path: "sample.wav"}, domain.ModelInfo{ID: "tiny"})
+	if err == nil {
+		t.Fatal("Transcribe() error = nil, want shutdown rejection")
+	}
+	if job.ID != "" {
+		t.Fatalf("Transcribe() job ID = %q, want empty job on shutdown rejection", job.ID)
+	}
+	select {
+	case <-service.started:
+		t.Fatal("Transcribe() started background work after shutdown began")
+	default:
+	}
+	if !app.waitForJobs(50 * time.Millisecond) {
+		t.Fatal("Transcribe() after shutdown added a background job")
+	}
+}
+
+func TestAppDownloadModelReturnsErrorAfterShutdownBeginsAndDoesNotStartJob(t *testing.T) {
+	requested := make(chan struct{}, 1)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requested <- struct{}{}
+		_, _ = w.Write([]byte("model"))
+	}))
+	defer server.Close()
+
+	app := NewApp("")
+	app.ctx = context.Background()
+	app.modelManager = models.NewManager(t.TempDir(), []domain.ModelInfo{{
+		ID:       "tiny",
+		Name:     "Tiny",
+		FileName: "tiny.bin",
+		URL:      server.URL,
+	}})
+	app.jobWaitTimeout = time.Millisecond
+	app.serviceCloseTimeout = time.Millisecond
+
+	app.shutdown(context.Background())
+
+	err := app.DownloadModel("tiny")
+	if err == nil {
+		t.Fatal("DownloadModel() error = nil, want shutdown rejection")
+	}
+	select {
+	case <-requested:
+		t.Fatal("DownloadModel() started background download after shutdown began")
+	case <-time.After(50 * time.Millisecond):
+	}
+	if !app.waitForJobs(50 * time.Millisecond) {
+		t.Fatal("DownloadModel() after shutdown added a background job")
+	}
+}
+
+func TestAppDownloadModelUsesInjectedEmitter(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "tiny.bin"), []byte("already downloaded"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	events := make(chan string, 1)
+	app := NewApp("")
+	app.ctx = context.Background()
+	app.modelManager = models.NewManager(dir, []domain.ModelInfo{{
+		ID:       "tiny",
+		Name:     "Tiny",
+		FileName: "tiny.bin",
+		URL:      "http://example.invalid/tiny.bin",
+	}})
+	app.emitEvent = func(_ context.Context, eventName string, _ ...interface{}) {
+		events <- eventName
+	}
+
+	if err := app.DownloadModel("tiny"); err != nil {
+		t.Fatal(err)
+	}
+	if !app.waitForJobs(time.Second) {
+		t.Fatal("DownloadModel() did not finish")
+	}
+
+	select {
+	case eventName := <-events:
+		if eventName != "model-download-progress" {
+			t.Fatalf("emitted event = %q, want model-download-progress", eventName)
+		}
+	default:
+		t.Fatal("DownloadModel() did not use injected emitter")
 	}
 }
 

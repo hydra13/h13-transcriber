@@ -26,21 +26,30 @@ import (
 
 type App struct {
 	ctx             context.Context
+	runCtx          context.Context
+	runCancel       context.CancelFunc
 	initialPath     string
 	modelManager    *models.Manager
 	service         transcriptionService
 	emitEvent       eventEmitter
+	lifecycleMu     sync.Mutex
+	shuttingDown    bool
 	transcriptionMu sync.Mutex
 	transcription   map[string]context.CancelFunc
 	jobs            sync.WaitGroup
+
+	jobWaitTimeout      time.Duration
+	serviceCloseTimeout time.Duration
 }
 
 type transcriptionService interface {
 	Transcribe(context.Context, transcription.Request, func(domain.ProgressEvent)) (domain.TranscriptSession, error)
-	Close() error
+	Close(context.Context) error
 }
 
 type eventEmitter func(context.Context, string, ...interface{})
+
+var errAppShuttingDown = errors.New("app is shutting down")
 
 type TranscriptionJob struct {
 	ID string `json:"id"`
@@ -76,6 +85,10 @@ func NewApp(initialPath string) *App {
 
 func (a *App) startup(ctx context.Context) {
 	a.ctx = ctx
+	a.runCtx, a.runCancel = context.WithCancel(ctx)
+	a.lifecycleMu.Lock()
+	a.shuttingDown = false
+	a.lifecycleMu.Unlock()
 
 	base, err := os.UserConfigDir()
 	if err != nil || base == "" {
@@ -92,15 +105,32 @@ func (a *App) startup(ctx context.Context) {
 }
 
 func (a *App) shutdown(ctx context.Context) {
+	a.lifecycleMu.Lock()
+	if !a.shuttingDown {
+		a.shuttingDown = true
+	}
+	runCancel := a.runCancel
+	a.lifecycleMu.Unlock()
+
+	if runCancel != nil {
+		runCancel()
+	}
 	a.cancelAllTranscriptions()
 	if a.modelManager != nil {
 		a.modelManager.CancelAll()
 	}
-	if !a.waitForJobs(5 * time.Second) {
+	if !a.waitForJobs(a.effectiveJobWaitTimeout()) {
 		log.Printf("timed out waiting for background jobs to stop")
 	}
 	if a.service != nil {
-		if err := a.service.Close(); err != nil {
+		closeCtx := ctx
+		if closeCtx == nil {
+			closeCtx = context.Background()
+		}
+		var cancel context.CancelFunc
+		closeCtx, cancel = context.WithTimeout(closeCtx, a.effectiveServiceCloseTimeout())
+		defer cancel()
+		if err := a.service.Close(closeCtx); err != nil {
 			log.Printf("close transcription service: %v", err)
 		}
 	}
@@ -170,22 +200,25 @@ func (a *App) DownloadModel(modelID string) error {
 	if a.modelManager == nil {
 		return fmt.Errorf("model manager is not initialized")
 	}
+	done, jobCtx, ok := a.beginJob()
+	if !ok {
+		return errAppShuttingDown
+	}
 
-	a.jobs.Add(1)
 	go func() {
-		defer a.jobs.Done()
+		defer done()
 
-		err := a.modelManager.Download(a.ctx, modelID, func(event domain.ProgressEvent) {
-			runtime.EventsEmit(a.ctx, "model-download-progress", event)
+		err := a.modelManager.Download(jobCtx, modelID, func(event domain.ProgressEvent) {
+			a.emit("model-download-progress", event)
 		})
 		if err != nil {
 			if errors.Is(err, context.Canceled) {
-				runtime.EventsEmit(a.ctx, "model-download-canceled", map[string]string{
+				a.emit("model-download-canceled", map[string]string{
 					"modelId": modelID,
 				})
 				return
 			}
-			runtime.EventsEmit(a.ctx, "model-download-error", map[string]string{
+			a.emit("model-download-error", map[string]string{
 				"modelId": modelID,
 				"error":   err.Error(),
 			})
@@ -217,7 +250,10 @@ func (a *App) Transcribe(source domain.AudioSource, model domain.ModelInfo) (Tra
 	}
 
 	jobID := uuid.NewString()
-	jobCtx, cleanup := a.registerTranscriptionCancel(a.ctx, jobID)
+	jobCtx, cleanup, done, ok := a.beginTranscriptionJob(jobID)
+	if !ok {
+		return TranscriptionJob{}, errAppShuttingDown
+	}
 
 	a.emit("transcription-started", TranscriptionStartedEvent{
 		JobID:  jobID,
@@ -225,9 +261,8 @@ func (a *App) Transcribe(source domain.AudioSource, model domain.ModelInfo) (Tra
 		Model:  model,
 	})
 
-	a.jobs.Add(1)
 	go func() {
-		defer a.jobs.Done()
+		defer done()
 		defer cleanup()
 
 		started := time.Now()
@@ -259,6 +294,67 @@ func (a *App) Transcribe(source domain.AudioSource, model domain.ModelInfo) (Tra
 		})
 	}()
 	return TranscriptionJob{ID: jobID}, nil
+}
+
+func (a *App) beginJob() (func(), context.Context, bool) {
+	a.lifecycleMu.Lock()
+	defer a.lifecycleMu.Unlock()
+
+	if a.shuttingDown {
+		return nil, nil, false
+	}
+	a.jobs.Add(1)
+	return a.jobs.Done, a.runContextLocked(), true
+}
+
+func (a *App) beginTranscriptionJob(jobID string) (context.Context, func(), func(), bool) {
+	a.lifecycleMu.Lock()
+	defer a.lifecycleMu.Unlock()
+
+	if a.shuttingDown {
+		return nil, nil, nil, false
+	}
+
+	jobCtx, cancel := context.WithCancel(a.runContextLocked())
+	a.transcriptionMu.Lock()
+	if a.transcription == nil {
+		a.transcription = make(map[string]context.CancelFunc)
+	}
+	a.transcription[jobID] = cancel
+	a.transcriptionMu.Unlock()
+	a.jobs.Add(1)
+
+	cleanup := func() {
+		a.transcriptionMu.Lock()
+		delete(a.transcription, jobID)
+		a.transcriptionMu.Unlock()
+		cancel()
+	}
+	return jobCtx, cleanup, a.jobs.Done, true
+}
+
+func (a *App) runContextLocked() context.Context {
+	if a.runCtx != nil {
+		return a.runCtx
+	}
+	if a.ctx != nil {
+		return a.ctx
+	}
+	return context.Background()
+}
+
+func (a *App) effectiveJobWaitTimeout() time.Duration {
+	if a.jobWaitTimeout > 0 {
+		return a.jobWaitTimeout
+	}
+	return 5 * time.Second
+}
+
+func (a *App) effectiveServiceCloseTimeout() time.Duration {
+	if a.serviceCloseTimeout > 0 {
+		return a.serviceCloseTimeout
+	}
+	return 5 * time.Second
 }
 
 func (a *App) emit(eventName string, data ...interface{}) {

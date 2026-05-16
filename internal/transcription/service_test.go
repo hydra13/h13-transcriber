@@ -355,6 +355,52 @@ func TestServiceTranscribeReturnsContextErrorWhileWaitingForEngineSlot(t *testin
 	}
 }
 
+func TestServiceCloseReturnsContextErrorWhileWaitingForEngineSlot(t *testing.T) {
+	blocker := newBlockingEngine()
+	service := NewService(
+		fixedDecoder{input: audio.PCMInput{Samples: []float32{0.1}, SampleRate: 16000, DurationMS: 100}},
+		blocker,
+		session.NewStore(t.TempDir()),
+	)
+
+	firstDone := make(chan error, 1)
+	go func() {
+		_, err := service.Transcribe(context.Background(), Request{
+			Source: domain.AudioSource{Path: "/audio/a.wav", Name: "a.wav"},
+			Model:  domain.ModelInfo{ID: "model-a", Name: "Model A"},
+		}, nil)
+		firstDone <- err
+	}()
+
+	select {
+	case <-blocker.started:
+	case <-time.After(time.Second):
+		t.Fatal("Transcribe() did not enter engine")
+	}
+
+	closeCtx, cancelClose := context.WithTimeout(context.Background(), 20*time.Millisecond)
+	defer cancelClose()
+
+	started := time.Now()
+	err := service.Close(closeCtx)
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("Close() error = %v, want %v", err, context.DeadlineExceeded)
+	}
+	if elapsed := time.Since(started); elapsed > 200*time.Millisecond {
+		t.Fatalf("Close() waited %s after context deadline while engine slot was held", elapsed)
+	}
+
+	close(blocker.release)
+	select {
+	case err := <-firstDone:
+		if err != nil {
+			t.Fatalf("Transcribe() error after releasing blocker = %v", err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("Transcribe() did not finish after releasing blocker")
+	}
+}
+
 func TestServiceTranscribeReturnsIndependentOriginalAndEditedSlices(t *testing.T) {
 	service := NewService(
 		&fakeDecoder{},
@@ -503,7 +549,7 @@ func TestServiceCloseClosesEngine(t *testing.T) {
 	recorder := &recordingEngine{closeErr: wantErr}
 	service := NewService(&fakeDecoder{}, recorder, session.NewStore(t.TempDir()))
 
-	err := service.Close()
+	err := service.Close(context.Background())
 	if !errors.Is(err, wantErr) {
 		t.Fatalf("Close() error = %v, want %v", err, wantErr)
 	}
