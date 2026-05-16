@@ -1,0 +1,134 @@
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+
+import type { AudioSource, ModelInfo, TranscriptSession } from './types'
+
+const mocks = vi.hoisted(() => {
+  const eventHandlers = new Map<string, (payload: unknown) => void>()
+  return {
+    eventHandlers,
+    DownloadModel: vi.fn(),
+    EventsOn: vi.fn((name: string, handler: (payload: unknown) => void) => {
+      eventHandlers.set(name, handler)
+      return vi.fn()
+    }),
+    GetInitialInput: vi.fn(),
+    ListModels: vi.fn(),
+    OpenAudioFile: vi.fn(),
+    PickAudioFile: vi.fn(),
+    Transcribe: vi.fn(),
+  }
+})
+
+vi.mock('../wailsjs/go/main/App', () => ({
+  DownloadModel: mocks.DownloadModel,
+  GetInitialInput: mocks.GetInitialInput,
+  ListModels: mocks.ListModels,
+  OpenAudioFile: mocks.OpenAudioFile,
+  PickAudioFile: mocks.PickAudioFile,
+  Transcribe: mocks.Transcribe,
+}))
+
+vi.mock('../wailsjs/runtime/runtime', () => ({
+  EventsOn: mocks.EventsOn,
+}))
+
+const source: AudioSource = {
+  path: '/audio/interview.wav',
+  name: 'interview.wav',
+  size: 1024,
+  durationMs: 60_000,
+}
+
+const downloadedModel: ModelInfo = {
+  id: 'tiny',
+  name: 'Tiny',
+  fileName: 'ggml-tiny.bin',
+  url: 'https://example.test/tiny',
+  sizeBytes: 1024,
+  description: 'Fast local model',
+  downloaded: true,
+  path: '/models/tiny.bin',
+}
+
+const missingModel: ModelInfo = {
+  ...downloadedModel,
+  id: 'base',
+  name: 'Base',
+  downloaded: false,
+  path: '',
+}
+
+const completedSession: TranscriptSession = {
+  id: 'session-1',
+  sourcePath: source.path,
+  sourceName: source.name,
+  createdAt: '2026-05-16T00:00:00Z',
+  updatedAt: '2026-05-16T00:00:00Z',
+  modelId: downloadedModel.id,
+  modelName: downloadedModel.name,
+  engineId: 'whisper.cpp',
+  original: [],
+  edited: [
+    {
+      id: 'segment-1',
+      startMs: 0,
+      endMs: 1200,
+      text: 'Completed transcript.',
+    },
+  ],
+}
+
+async function renderApp() {
+  const { default: App } = await import('./App')
+  return render(<App />)
+}
+
+describe('App workflow', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    mocks.eventHandlers.clear()
+    mocks.DownloadModel.mockResolvedValue(undefined)
+    mocks.GetInitialInput.mockResolvedValue(source)
+    mocks.ListModels.mockResolvedValue([downloadedModel, missingModel])
+    mocks.OpenAudioFile.mockResolvedValue(source)
+    mocks.PickAudioFile.mockResolvedValue(source)
+    mocks.Transcribe.mockResolvedValue({ id: 'job-1' })
+  })
+
+  it('selects a downloaded model by default and completes transcription from Wails events', async () => {
+    await renderApp()
+
+    const transcribe = await screen.findByRole('button', { name: /transcribe/i })
+    await waitFor(() => expect(transcribe).toBeEnabled())
+    fireEvent.click(transcribe)
+
+    await waitFor(() => expect(mocks.Transcribe).toHaveBeenCalledWith(source, downloadedModel))
+    mocks.eventHandlers.get('transcription-complete')?.({
+      jobId: 'job-1',
+      session: completedSession,
+    })
+
+    expect(await screen.findByDisplayValue('Completed transcript.')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /transcribe/i })).toBeEnabled()
+  })
+
+  it('refreshes model status after a download reaches completion', async () => {
+    mocks.ListModels
+      .mockResolvedValueOnce([missingModel])
+      .mockResolvedValueOnce([{ ...missingModel, downloaded: true, path: '/models/base.bin' }])
+    mocks.GetInitialInput.mockResolvedValue(null)
+
+    await renderApp()
+    fireEvent.click(await screen.findByRole('button', { name: /download base/i }))
+    mocks.eventHandlers.get('model-download-progress')?.({
+      jobId: 'base',
+      kind: 'model-download',
+      progress: 1,
+      message: 'Base',
+    })
+
+    await waitFor(() => expect(mocks.ListModels).toHaveBeenCalledTimes(2))
+    expect(await screen.findByRole('button', { name: /selected base/i })).toBeInTheDocument()
+  })
+})

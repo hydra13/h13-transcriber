@@ -1,0 +1,68 @@
+import { fireEvent, render, screen } from '@testing-library/react'
+import { describe, expect, it, vi } from 'vitest'
+
+import { ModelPanel } from './ModelPanel'
+import type { ModelInfo, ProgressEvent } from '../types'
+
+const downloadedModel: ModelInfo = {
+  id: 'tiny',
+  name: 'Tiny',
+  fileName: 'ggml-tiny.bin',
+  url: 'https://example.test/tiny',
+  sizeBytes: 1024,
+  description: 'Fast local model',
+  downloaded: true,
+  path: '/models/tiny.bin',
+}
+
+const missingModel: ModelInfo = {
+  ...downloadedModel,
+  id: 'base',
+  name: 'Base',
+  downloaded: false,
+  path: '',
+}
+
+describe('ModelPanel', () => {
+  it('selects downloaded models and starts downloads for missing models', () => {
+    const onSelect = vi.fn()
+    const onDownload = vi.fn()
+
+    render(
+      <ModelPanel
+        models={[downloadedModel, missingModel]}
+        selected={downloadedModel}
+        progress={null}
+        onSelect={onSelect}
+        onDownload={onDownload}
+      />,
+    )
+
+    fireEvent.click(screen.getByRole('button', { name: /selected/i }))
+    fireEvent.click(screen.getByRole('button', { name: /download base/i }))
+
+    expect(onSelect).toHaveBeenCalledWith(downloadedModel)
+    expect(onDownload).toHaveBeenCalledWith(missingModel)
+  })
+
+  it('shows active download progress for the matching model only', () => {
+    const progress: ProgressEvent = {
+      jobId: 'base',
+      kind: 'model-download',
+      progress: 0.42,
+      message: 'Downloading base',
+    }
+
+    render(
+      <ModelPanel
+        models={[downloadedModel, missingModel]}
+        selected={null}
+        progress={progress}
+        onSelect={vi.fn()}
+        onDownload={vi.fn()}
+      />,
+    )
+
+    expect(screen.getByRole('progressbar', { name: /downloading base/i })).toHaveAttribute('aria-valuenow', '42')
+  })
+})

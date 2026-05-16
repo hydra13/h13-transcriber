@@ -1,135 +1,262 @@
-import {Download, FileAudio, HardDriveDownload, Library, Settings2} from 'lucide-react'
-import {useEffect, useMemo, useState} from 'react'
+import { Activity, AlertCircle } from 'lucide-react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
-import {GetInitialInput, ListModels, PickAudioFile} from '../wailsjs/go/main/App'
-import {Button} from './components/ui/button'
-import {Progress} from './components/ui/progress'
-import {formatTimestamp} from './lib/format'
-import type {AudioSource, ModelInfo} from './types'
+import { DownloadModel, GetInitialInput, ListModels, OpenAudioFile, PickAudioFile, Transcribe } from '../wailsjs/go/main/App'
+import { ImportPanel } from './components/ImportPanel'
+import { ModelPanel } from './components/ModelPanel'
+import { Toolbar } from './components/Toolbar'
+import { TranscriptEditor } from './components/TranscriptEditor'
+import { Progress } from './components/ui/progress'
+import { formatTimestamp } from './lib/format'
+import { onWailsEvent } from './lib/events'
+import type {
+  AudioSource,
+  ModelDownloadFailureEvent,
+  ModelInfo,
+  ProgressEvent,
+  TranscriptSession,
+  TranscriptSegment,
+  TranscriptionCanceledEvent,
+  TranscriptionCompleteEvent,
+  TranscriptionErrorEvent,
+} from './types'
 
 function App() {
-    const [source, setSource] = useState<AudioSource | null>(null)
-    const [models, setModels] = useState<ModelInfo[]>([])
-    const [status, setStatus] = useState('Ready')
+  const [source, setSource] = useState<AudioSource | null>(null)
+  const [models, setModels] = useState<ModelInfo[]>([])
+  const [selectedModel, setSelectedModel] = useState<ModelInfo | null>(null)
+  const [session, setSession] = useState<TranscriptSession | null>(null)
+  const [segments, setSegments] = useState<TranscriptSegment[]>([])
+  const [modelProgress, setModelProgress] = useState<ProgressEvent | null>(null)
+  const [transcriptionProgress, setTranscriptionProgress] = useState<ProgressEvent | null>(null)
+  const [currentJobId, setCurrentJobId] = useState<string | null>(null)
+  const [busy, setBusy] = useState(false)
+  const [status, setStatus] = useState('Ready')
+  const currentJobRef = useRef<string | null>(null)
 
-    const downloadedCount = useMemo(
-        () => models.filter((model) => model.downloaded).length,
-        [models],
-    )
-
-    const modelProgress = models.length > 0 ? downloadedCount / models.length : 0
-
-    useEffect(() => {
-        GetInitialInput()
-            .then((initial) => {
-                if (initial) {
-                    setSource(initial)
-                }
-            })
-            .catch((error) => setStatus(String(error)))
-
-        ListModels()
-            .then(setModels)
-            .catch((error) => setStatus(String(error)))
-    }, [])
-
-    async function pickAudio() {
-        try {
-            const picked = await PickAudioFile()
-            if (picked) {
-                setSource(picked)
-                setStatus('Audio loaded')
-            }
-        } catch (error) {
-            setStatus(String(error))
+  const refreshModels = useCallback(async () => {
+    const next = await ListModels()
+    setModels(next)
+    setSelectedModel((current) => {
+      if (current) {
+        const replacement = next.find((model) => model.id === current.id)
+        if (replacement?.downloaded) {
+          return replacement
         }
+      }
+      return next.find((model) => model.downloaded) ?? null
+    })
+  }, [])
+
+  useEffect(() => {
+    void refreshModels().catch((error) => setStatus(String(error)))
+    void GetInitialInput()
+      .then((initial) => {
+        if (initial) {
+          setSource(initial)
+          setStatus('Audio loaded')
+        }
+      })
+      .catch((error) => setStatus(String(error)))
+  }, [refreshModels])
+
+  useEffect(() => {
+    const disposers = [
+      onWailsEvent<ProgressEvent>('model-download-progress', (event) => {
+        setModelProgress(event)
+        setStatus(event.message || 'Downloading model')
+        if (event.progress >= 1) {
+          setModelProgress(null)
+          void refreshModels().catch((error) => setStatus(String(error)))
+        }
+      }),
+      onWailsEvent<ModelDownloadFailureEvent>('model-download-canceled', (event) => {
+        setModelProgress(null)
+        setStatus(`Model download canceled: ${event.modelId}`)
+        void refreshModels().catch((error) => setStatus(String(error)))
+      }),
+      onWailsEvent<ModelDownloadFailureEvent>('model-download-error', (event) => {
+        setModelProgress(null)
+        setStatus(event.error ? `Model download failed: ${event.error}` : `Model download failed: ${event.modelId}`)
+        void refreshModels().catch((error) => setStatus(String(error)))
+      }),
+      onWailsEvent<ProgressEvent>('transcription-progress', (event) => {
+        if (currentJobRef.current && event.jobId === currentJobRef.current) {
+          setTranscriptionProgress(event)
+          setStatus(event.message || 'Transcribing')
+        }
+      }),
+      onWailsEvent<TranscriptionCompleteEvent>('transcription-complete', (event) => {
+        if (event.jobId !== currentJobRef.current) {
+          return
+        }
+        setSession(event.session)
+        setSegments(event.session.edited)
+        setBusy(false)
+        setCurrentJobId(null)
+        currentJobRef.current = null
+        setTranscriptionProgress(null)
+        setStatus('Transcription complete')
+      }),
+      onWailsEvent<TranscriptionErrorEvent>('transcription-error', (event) => {
+        if (event.jobId !== currentJobRef.current) {
+          return
+        }
+        setBusy(false)
+        setCurrentJobId(null)
+        currentJobRef.current = null
+        setTranscriptionProgress(null)
+        setStatus(`Transcription failed: ${event.error}`)
+      }),
+      onWailsEvent<TranscriptionCanceledEvent>('transcription-canceled', (event) => {
+        if (event.jobId !== currentJobRef.current) {
+          return
+        }
+        setBusy(false)
+        setCurrentJobId(null)
+        currentJobRef.current = null
+        setTranscriptionProgress(null)
+        setStatus('Transcription canceled')
+      }),
+    ]
+
+    return () => {
+      disposers.forEach((dispose) => dispose())
+    }
+  }, [refreshModels])
+
+  const canTranscribe = useMemo(() => Boolean(source && selectedModel?.downloaded), [source, selectedModel])
+
+  async function handlePick() {
+    try {
+      const picked = await PickAudioFile()
+      if (picked) {
+        setSource(picked)
+        setSession(null)
+        setSegments([])
+        setStatus('Audio loaded')
+      }
+    } catch (error) {
+      setStatus(String(error))
+    }
+  }
+
+  async function handleDropPath(path: string) {
+    try {
+      const opened = await OpenAudioFile(path)
+      if (opened) {
+        setSource(opened)
+        setSession(null)
+        setSegments([])
+        setStatus('Audio loaded')
+      }
+    } catch (error) {
+      setStatus(String(error))
+    }
+  }
+
+  async function handleDownload(model: ModelInfo) {
+    setModelProgress({ jobId: model.id, kind: 'model-download', progress: 0, message: model.name })
+    setStatus(`Downloading ${model.name}`)
+    try {
+      await DownloadModel(model.id)
+    } catch (error) {
+      setModelProgress(null)
+      setStatus(String(error))
+      void refreshModels().catch((refreshError) => setStatus(String(refreshError)))
+    }
+  }
+
+  async function handleTranscribe() {
+    if (!source || !selectedModel?.downloaded) {
+      return
     }
 
-    return (
-        <main className="min-h-screen bg-zinc-100 px-8 py-6 text-zinc-950">
-            <section className="mx-auto grid max-w-6xl gap-5">
-                <header className="flex items-center justify-between gap-6 border-b border-zinc-300 pb-4">
-                    <div className="min-w-0">
-                        <p className="text-xs font-semibold uppercase tracking-wide text-sky-700">H13Transcriber</p>
-                        <h1 className="mt-1 text-2xl font-semibold text-zinc-950">Transcription workspace</h1>
-                    </div>
-                    <div className="flex items-center gap-2">
-                        <Button type="button" onClick={pickAudio}>
-                            <FileAudio className="size-4" aria-hidden="true" />
-                            Open audio
-                        </Button>
-                        <Button type="button" disabled>
-                            <Download className="size-4" aria-hidden="true" />
-                            Export
-                        </Button>
-                    </div>
-                </header>
+    setBusy(true)
+    setSession(null)
+    setSegments([])
+    setTranscriptionProgress({ jobId: '', kind: 'transcription', progress: 0, message: 'Starting transcription' })
+    setStatus('Starting transcription')
+    try {
+      const job = await Transcribe(source, selectedModel)
+      currentJobRef.current = job.id
+      setCurrentJobId(job.id)
+      setTranscriptionProgress({ jobId: job.id, kind: 'transcription', progress: 0, message: 'Transcribing' })
+      setStatus('Transcribing')
+    } catch (error) {
+      currentJobRef.current = null
+      setCurrentJobId(null)
+      setBusy(false)
+      setTranscriptionProgress(null)
+      setStatus(String(error))
+    }
+  }
 
-                <div className="grid grid-cols-[320px_minmax(0,1fr)] gap-5">
-                    <aside className="grid content-start gap-4">
-                        <section className="rounded-lg border border-zinc-300 bg-white p-4 shadow-sm">
-                            <div className="mb-3 flex items-center justify-between gap-3">
-                                <h2 className="text-sm font-semibold text-zinc-900">Models</h2>
-                                <Library className="size-4 text-zinc-500" aria-hidden="true" />
-                            </div>
-                            <Progress label="Local catalog" value={modelProgress} />
-                            <div className="mt-4 grid gap-2">
-                                {models.slice(0, 4).map((model) => (
-                                    <div
-                                        className="flex items-center justify-between gap-3 border-t border-zinc-200 pt-2 text-sm"
-                                        key={model.id}
-                                    >
-                                        <span className="truncate font-medium text-zinc-800">{model.name}</span>
-                                        <span className={model.downloaded ? 'text-emerald-700' : 'text-zinc-500'}>
-                                            {model.downloaded ? 'Ready' : 'Remote'}
-                                        </span>
-                                    </div>
-                                ))}
-                                {models.length === 0 && (
-                                    <p className="border-t border-zinc-200 pt-3 text-sm text-zinc-500">
-                                        Catalog loading.
-                                    </p>
-                                )}
-                            </div>
-                        </section>
+  function handleExport() {
+    setStatus('Export will be available in the next task')
+  }
 
-                        <section className="rounded-lg border border-zinc-300 bg-white p-4 shadow-sm">
-                            <div className="mb-3 flex items-center justify-between gap-3">
-                                <h2 className="text-sm font-semibold text-zinc-900">Status</h2>
-                                <Settings2 className="size-4 text-zinc-500" aria-hidden="true" />
-                            </div>
-                            <p className="text-sm text-zinc-600">{status}</p>
-                        </section>
-                    </aside>
+  return (
+    <main className="min-h-screen bg-zinc-100 text-zinc-950">
+      <Toolbar
+        canTranscribe={canTranscribe}
+        canExport={false}
+        isBusy={busy}
+        onTranscribe={handleTranscribe}
+        onExport={handleExport}
+      />
+      <div className="mx-auto grid max-w-7xl gap-4 p-4 lg:grid-cols-[360px_minmax(0,1fr)]">
+        <aside className="grid content-start gap-4">
+          <ImportPanel source={source} onPick={handlePick} onDropPath={handleDropPath} />
+          <ModelPanel
+            models={models}
+            selected={selectedModel}
+            progress={modelProgress}
+            onSelect={(model) => {
+              setSelectedModel(model)
+              setStatus(`${model.name} selected`)
+            }}
+            onDownload={handleDownload}
+          />
+        </aside>
 
-                    <section className="min-h-[520px] rounded-lg border border-zinc-300 bg-white p-5 shadow-sm">
-                        <div className="flex items-start justify-between gap-4 border-b border-zinc-200 pb-4">
-                            <div className="min-w-0">
-                                <h2 className="text-base font-semibold text-zinc-950">
-                                    {source ? source.name : 'No audio selected'}
-                                </h2>
-                                <p className="mt-1 text-sm text-zinc-500">
-                                    {source
-                                        ? `${formatTimestamp(source.durationMs)} · ${source.size.toLocaleString()} bytes`
-                                        : 'Awaiting audio source.'}
-                                </p>
-                            </div>
-                            <HardDriveDownload className="size-5 shrink-0 text-zinc-500" aria-hidden="true" />
-                        </div>
+        <section className="grid min-h-[620px] content-start gap-4 rounded-md border border-zinc-300 bg-white p-4">
+          <div className="flex flex-wrap items-start justify-between gap-4 border-b border-zinc-200 pb-4">
+            <div className="min-w-0">
+              <h1 className="truncate text-lg font-semibold text-zinc-950">
+                {source ? source.name : 'No audio selected'}
+              </h1>
+              <p className="mt-1 truncate text-sm text-zinc-500">
+                {source
+                  ? `${formatTimestamp(source.durationMs)} · ${source.size.toLocaleString()} bytes`
+                  : 'Choose or drop an audio file to begin.'}
+              </p>
+            </div>
+            <div className="flex min-w-52 items-center gap-2 rounded-md border border-zinc-200 bg-zinc-50 px-3 py-2 text-sm text-zinc-600">
+              {busy ? (
+                <Activity className="size-4 shrink-0 text-emerald-600" aria-hidden="true" />
+              ) : (
+                <AlertCircle className="size-4 shrink-0 text-zinc-500" aria-hidden="true" />
+              )}
+              <span className="truncate">{status}</span>
+            </div>
+          </div>
 
-                        <div className="grid min-h-[420px] place-items-center">
-                            <div className="max-w-sm text-center">
-                                <p className="text-sm font-medium text-zinc-800">Transcript panel</p>
-                                <p className="mt-2 text-sm leading-6 text-zinc-500">
-                                    No transcript loaded.
-                                </p>
-                            </div>
-                        </div>
-                    </section>
-                </div>
-            </section>
-        </main>
-    )
+          {transcriptionProgress && (
+            <Progress value={transcriptionProgress.progress} label={transcriptionProgress.message || 'Transcription'} />
+          )}
+
+          <TranscriptEditor segments={segments} onChange={setSegments} />
+
+          {session && (
+            <p className="text-xs text-zinc-500">
+              Session {session.id} · {session.modelName} · {currentJobId ? `Job ${currentJobId}` : 'Complete'}
+            </p>
+          )}
+        </section>
+      </div>
+    </main>
+  )
 }
 
 export default App

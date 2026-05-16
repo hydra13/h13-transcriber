@@ -43,3 +43,22 @@ export type ProgressEvent = {
   progress: number
   message: string
 }
+
+export type TranscriptionCompleteEvent = {
+  jobId: string
+  session: TranscriptSession
+}
+
+export type TranscriptionErrorEvent = {
+  jobId: string
+  error: string
+}
+
+export type TranscriptionCanceledEvent = {
+  jobId: string
+}
+
+export type ModelDownloadFailureEvent = {
+  modelId: string
+  error?: string
+}
