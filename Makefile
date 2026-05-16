@@ -12,9 +12,9 @@ doctor:
 dev:
 	wails dev
 
-test: test-go test-frontend
+test: test-frontend test-go
 
-test-go:
+test-go: test-frontend
 	go test ./...
 
 test-frontend:
