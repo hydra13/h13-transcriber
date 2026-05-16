@@ -7,6 +7,8 @@ const mocks = vi.hoisted(() => {
   const eventHandlers = new Map<string, (payload: unknown) => void>()
   return {
     eventHandlers,
+    CancelModelDownload: vi.fn(),
+    CancelTranscription: vi.fn(),
     DownloadModel: vi.fn(),
     ExportMarkdown: vi.fn(),
     EventsOn: vi.fn((name: string, handler: (payload: unknown) => void) => {
@@ -22,6 +24,8 @@ const mocks = vi.hoisted(() => {
 })
 
 vi.mock('../wailsjs/go/main/App', () => ({
+  CancelModelDownload: mocks.CancelModelDownload,
+  CancelTranscription: mocks.CancelTranscription,
   DownloadModel: mocks.DownloadModel,
   ExportMarkdown: mocks.ExportMarkdown,
   GetInitialInput: mocks.GetInitialInput,
@@ -100,6 +104,8 @@ describe('App workflow', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     mocks.eventHandlers.clear()
+    mocks.CancelModelDownload.mockResolvedValue(undefined)
+    mocks.CancelTranscription.mockResolvedValue(undefined)
     mocks.DownloadModel.mockResolvedValue(undefined)
     mocks.ExportMarkdown.mockResolvedValue('/exports/interview.md')
     mocks.GetInitialInput.mockResolvedValue(source)
@@ -219,6 +225,22 @@ describe('App workflow', () => {
     expect(mocks.PickAudioFile).not.toHaveBeenCalled()
   })
 
+  it('cancels the current transcription job from the toolbar', async () => {
+    const transcription = deferred<{ id: string }>()
+    mocks.Transcribe.mockReturnValue(transcription.promise)
+    await renderApp()
+
+    const transcribe = await screen.findByRole('button', { name: /transcribe/i })
+    await waitFor(() => expect(transcribe).toBeEnabled())
+    fireEvent.click(transcribe)
+    transcription.resolve({ id: 'job-1' })
+
+    const cancel = await screen.findByRole('button', { name: /cancel transcription/i })
+    fireEvent.click(cancel)
+
+    expect(mocks.CancelTranscription).toHaveBeenCalledWith('job-1')
+  })
+
   it('ignores terminal events that arrive outside the pending job-start window', async () => {
     await renderApp()
     const transcribe = await screen.findByRole('button', { name: /transcribe/i })
@@ -264,7 +286,18 @@ describe('App workflow', () => {
     await renderApp()
     fireEvent.click(await screen.findByRole('button', { name: /download base/i }))
 
-    expect(screen.getByRole('button', { name: /download base/i })).toBeDisabled()
+    expect(screen.getByRole('button', { name: /^download base$/i })).toBeDisabled()
     expect(screen.getByRole('button', { name: /download small/i })).toBeDisabled()
+  })
+
+  it('cancels the active model download', async () => {
+    mocks.ListModels.mockResolvedValue([missingModel])
+    mocks.GetInitialInput.mockResolvedValue(null)
+
+    await renderApp()
+    fireEvent.click(await screen.findByRole('button', { name: /download base/i }))
+    fireEvent.click(await screen.findByRole('button', { name: /cancel download/i }))
+
+    expect(mocks.CancelModelDownload).toHaveBeenCalledWith('base')
   })
 })

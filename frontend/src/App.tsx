@@ -1,7 +1,17 @@
 import { Activity, AlertCircle } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
-import { DownloadModel, ExportMarkdown, GetInitialInput, ListModels, OpenAudioFile, PickAudioFile, Transcribe } from '../wailsjs/go/main/App'
+import {
+  CancelModelDownload,
+  CancelTranscription,
+  DownloadModel,
+  ExportMarkdown,
+  GetInitialInput,
+  ListModels,
+  OpenAudioFile,
+  PickAudioFile,
+  Transcribe,
+} from '../wailsjs/go/main/App'
 import type { domain as WailsDomain } from '../wailsjs/go/models'
 import { ImportPanel } from './components/ImportPanel'
 import { ModelPanel } from './components/ModelPanel'
@@ -190,6 +200,16 @@ function App() {
     }
   }
 
+  async function handleCancelDownload(model: ModelInfo) {
+    try {
+      await CancelModelDownload(model.id)
+      setModelProgress(null)
+      setStatus(`Canceling ${model.name}`)
+    } catch (error) {
+      setStatus(String(error))
+    }
+  }
+
   async function handleTranscribe() {
     if (!source || !selectedModel?.downloaded) {
       return
@@ -227,6 +247,18 @@ function App() {
     }
   }
 
+  async function handleCancelTranscription() {
+    if (!currentJobRef.current) {
+      return
+    }
+    try {
+      await CancelTranscription(currentJobRef.current)
+      setStatus('Canceling transcription')
+    } catch (error) {
+      setStatus(String(error))
+    }
+  }
+
   async function handleExport() {
     if (!session || segments.length === 0 || busy || exporting) {
       return
@@ -254,6 +286,7 @@ function App() {
         isBusy={busy || exporting}
         isTranscribing={busy}
         onTranscribe={handleTranscribe}
+        onCancelTranscription={handleCancelTranscription}
         onExport={handleExport}
       />
       <div className="mx-auto grid max-w-7xl grid-cols-[minmax(0,1fr)] gap-4 p-4 lg:grid-cols-[360px_minmax(0,1fr)]">
@@ -269,6 +302,7 @@ function App() {
               setStatus(`${model.name} selected`)
             }}
             onDownload={handleDownload}
+            onCancelDownload={handleCancelDownload}
           />
         </aside>
 

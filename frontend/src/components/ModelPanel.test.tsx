@@ -35,6 +35,7 @@ describe('ModelPanel', () => {
         progress={null}
         onSelect={onSelect}
         onDownload={onDownload}
+        onCancelDownload={vi.fn()}
       />,
     )
 
@@ -60,6 +61,7 @@ describe('ModelPanel', () => {
         progress={progress}
         onSelect={vi.fn()}
         onDownload={vi.fn()}
+        onCancelDownload={vi.fn()}
       />,
     )
 
@@ -78,6 +80,7 @@ describe('ModelPanel', () => {
         disabled
         onSelect={onSelect}
         onDownload={onDownload}
+        onCancelDownload={vi.fn()}
       />,
     )
 

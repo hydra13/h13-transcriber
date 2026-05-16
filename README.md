@@ -6,6 +6,14 @@ MVP работает без облачных API. Модели скачиваю�
 
 ## Development
 
+Установите Wails CLI и инициализируйте submodule:
+
+```bash
+go install github.com/wailsapp/wails/v2/cmd/wails@latest
+export PATH="$PATH:$(go env GOPATH)/bin"
+git submodule update --init --recursive
+```
+
 Перед первым запуском установите зависимости frontend и соберите whisper.cpp:
 
 ```bash

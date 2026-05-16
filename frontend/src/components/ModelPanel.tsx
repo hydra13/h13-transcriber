@@ -1,4 +1,4 @@
-import { Check, Download } from 'lucide-react'
+import { Check, Download, X } from 'lucide-react'
 
 import type { ModelInfo, ProgressEvent } from '../types'
 import { Button } from './ui/button'
@@ -11,9 +11,18 @@ type Props = {
   disabled?: boolean
   onSelect: (model: ModelInfo) => void
   onDownload: (model: ModelInfo) => void
+  onCancelDownload: (model: ModelInfo) => void
 }
 
-export function ModelPanel({ models, selected, progress, disabled = false, onSelect, onDownload }: Props) {
+export function ModelPanel({
+  models,
+  selected,
+  progress,
+  disabled = false,
+  onSelect,
+  onDownload,
+  onCancelDownload,
+}: Props) {
   if (models.length === 0) {
     return (
       <section className="rounded-md border border-zinc-200 bg-white p-4 text-sm text-zinc-500">
@@ -46,14 +55,22 @@ export function ModelPanel({ models, selected, progress, disabled = false, onSel
                   {isSelected ? 'Selected' : 'Select'}
                 </Button>
               ) : (
-                <Button
-                  aria-label={`Download ${model.name}`}
-                  disabled={disabled || Boolean(activeProgress)}
-                  onClick={() => onDownload(model)}
-                >
-                  <Download className="size-4" aria-hidden="true" />
-                  Download
-                </Button>
+                <div className="flex shrink-0 gap-2">
+                  <Button
+                    aria-label={`Download ${model.name}`}
+                    disabled={disabled || Boolean(activeProgress)}
+                    onClick={() => onDownload(model)}
+                  >
+                    <Download className="size-4" aria-hidden="true" />
+                    Download
+                  </Button>
+                  {activeProgress && (
+                    <Button aria-label={`Cancel download ${model.name}`} onClick={() => onCancelDownload(model)}>
+                      <X className="size-4" aria-hidden="true" />
+                      Cancel
+                    </Button>
+                  )}
+                </div>
               )}
             </div>
             {activeProgress && (
