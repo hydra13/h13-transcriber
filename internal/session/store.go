@@ -26,8 +26,11 @@ func (store *Store) Save(session domain.TranscriptSession) error {
 		return err
 	}
 
-	if err := os.MkdirAll(store.dir, 0o755); err != nil {
+	if err := os.MkdirAll(store.dir, 0o700); err != nil {
 		return err
+	}
+	if err := os.Chmod(store.dir, 0o700); err != nil {
+		return fmt.Errorf("chmod session dir: %w", err)
 	}
 
 	data, err := json.MarshalIndent(session, "", "  ")

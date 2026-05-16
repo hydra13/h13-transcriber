@@ -6,7 +6,9 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"sync"
 	"testing"
+	"time"
 
 	"H13Transcriber/internal/audio"
 	"H13Transcriber/internal/domain"
@@ -25,6 +27,14 @@ func (decoder *fakeDecoder) Decode(path string) (audio.PCMInput, error) {
 	if decoder.err != nil {
 		return audio.PCMInput{}, decoder.err
 	}
+	return decoder.input, nil
+}
+
+type fixedDecoder struct {
+	input audio.PCMInput
+}
+
+func (decoder fixedDecoder) Decode(path string) (audio.PCMInput, error) {
 	return decoder.input, nil
 }
 
@@ -63,6 +73,63 @@ func (recorder *recordingEngine) Transcribe(ctx context.Context, input audio.PCM
 }
 
 func (recorder *recordingEngine) Close() error {
+	return nil
+}
+
+type interleavingEngine struct {
+	mu           sync.Mutex
+	loadedModel  string
+	firstLoaded  chan struct{}
+	secondLoaded chan struct{}
+	errs         chan error
+}
+
+func newInterleavingEngine() *interleavingEngine {
+	return &interleavingEngine{
+		firstLoaded:  make(chan struct{}),
+		secondLoaded: make(chan struct{}),
+		errs:         make(chan error, 2),
+	}
+}
+
+func (checker *interleavingEngine) ID() string {
+	return "interleaving"
+}
+
+func (checker *interleavingEngine) LoadModel(ctx context.Context, model domain.ModelInfo) error {
+	checker.mu.Lock()
+	checker.loadedModel = model.ID
+	checker.mu.Unlock()
+
+	switch model.ID {
+	case "model-a":
+		close(checker.firstLoaded)
+		select {
+		case <-checker.secondLoaded:
+		case <-time.After(100 * time.Millisecond):
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	case "model-b":
+		close(checker.secondLoaded)
+	}
+	return nil
+}
+
+func (checker *interleavingEngine) Transcribe(ctx context.Context, input audio.PCMInput, options engine.TranscriptionOptions, progress func(domain.ProgressEvent)) ([]domain.TranscriptSegment, error) {
+	checker.mu.Lock()
+	loaded := checker.loadedModel
+	checker.mu.Unlock()
+
+	if loaded != options.InitialPrompt {
+		err := errors.New("transcribe saw loaded model " + loaded + ", want " + options.InitialPrompt)
+		checker.errs <- err
+		return nil, err
+	}
+	return []domain.TranscriptSegment{{ID: "segment-001", Text: options.InitialPrompt}}, nil
+}
+
+func (checker *interleavingEngine) Close() error {
 	return nil
 }
 
@@ -124,6 +191,62 @@ func TestServiceTranscribeCreatesAndSavesSession(t *testing.T) {
 	}
 	if loaded.ID != got.ID {
 		t.Fatalf("loaded ID = %q, want %q", loaded.ID, got.ID)
+	}
+}
+
+func TestServiceTranscribeSerializesEngineUseAcrossConcurrentRequests(t *testing.T) {
+	checker := newInterleavingEngine()
+	service := NewService(
+		fixedDecoder{input: audio.PCMInput{Samples: []float32{0.1}, SampleRate: 16000, DurationMS: 100}},
+		checker,
+		session.NewStore(t.TempDir()),
+	)
+
+	ctx := context.Background()
+	requestA := Request{
+		Source:  domain.AudioSource{Path: "/audio/a.wav", Name: "a.wav"},
+		Model:   domain.ModelInfo{ID: "model-a", Name: "Model A"},
+		Options: engine.TranscriptionOptions{InitialPrompt: "model-a"},
+	}
+	requestB := Request{
+		Source:  domain.AudioSource{Path: "/audio/b.wav", Name: "b.wav"},
+		Model:   domain.ModelInfo{ID: "model-b", Name: "Model B"},
+		Options: engine.TranscriptionOptions{InitialPrompt: "model-b"},
+	}
+
+	var wg sync.WaitGroup
+	errs := make(chan error, 2)
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		_, err := service.Transcribe(ctx, requestA, nil)
+		errs <- err
+	}()
+
+	select {
+	case <-checker.firstLoaded:
+	case <-time.After(time.Second):
+		t.Fatal("timed out waiting for first LoadModel")
+	}
+
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		_, err := service.Transcribe(ctx, requestB, nil)
+		errs <- err
+	}()
+	wg.Wait()
+	close(errs)
+
+	for err := range errs {
+		if err != nil {
+			t.Fatalf("Transcribe() error = %v", err)
+		}
+	}
+	select {
+	case err := <-checker.errs:
+		t.Fatalf("engine interleaving detected: %v", err)
+	default:
 	}
 }
 

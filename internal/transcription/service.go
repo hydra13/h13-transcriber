@@ -2,6 +2,7 @@ package transcription
 
 import (
 	"context"
+	"sync"
 	"time"
 
 	"github.com/google/uuid"
@@ -19,9 +20,10 @@ type Request struct {
 }
 
 type Service struct {
-	decoder audio.Decoder
-	engine  engine.TranscriptionEngine
-	store   *session.Store
+	decoder  audio.Decoder
+	engine   engine.TranscriptionEngine
+	engineMu sync.Mutex
+	store    *session.Store
 }
 
 func NewService(decoder audio.Decoder, engine engine.TranscriptionEngine, store *session.Store) *Service {
@@ -38,14 +40,20 @@ func (service *Service) Transcribe(ctx context.Context, request Request, progres
 		return domain.TranscriptSession{}, err
 	}
 
+	service.engineMu.Lock()
+
 	if err := service.engine.LoadModel(ctx, request.Model); err != nil {
+		service.engineMu.Unlock()
 		return domain.TranscriptSession{}, err
 	}
 
 	segments, err := service.engine.Transcribe(ctx, input, request.Options, progress)
 	if err != nil {
+		service.engineMu.Unlock()
 		return domain.TranscriptSession{}, err
 	}
+	engineID := service.engine.ID()
+	service.engineMu.Unlock()
 
 	now := time.Now().UTC()
 	original := append([]domain.TranscriptSegment(nil), segments...)
@@ -58,7 +66,7 @@ func (service *Service) Transcribe(ctx context.Context, request Request, progres
 		UpdatedAt:  now,
 		ModelID:    request.Model.ID,
 		ModelName:  request.Model.Name,
-		EngineID:   service.engine.ID(),
+		EngineID:   engineID,
 		Original:   original,
 		Edited:     edited,
 	}

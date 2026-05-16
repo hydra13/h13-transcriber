@@ -59,6 +59,23 @@ func TestStoreSaveCreatesDirectory(t *testing.T) {
 	}
 }
 
+func TestStoreSaveCreatesPrivateDirectory(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "sessions")
+	store := NewStore(dir)
+
+	if err := store.Save(domain.TranscriptSession{ID: "session-001"}); err != nil {
+		t.Fatalf("Save() error = %v", err)
+	}
+
+	info, err := os.Stat(dir)
+	if err != nil {
+		t.Fatalf("Stat(%q) error = %v", dir, err)
+	}
+	if got := info.Mode().Perm(); got != 0o700 {
+		t.Fatalf("session dir permissions = %o, want 700", got)
+	}
+}
+
 func TestStoreLoadMissingReturnsError(t *testing.T) {
 	_, err := NewStore(t.TempDir()).Load("missing")
 	if err == nil {
