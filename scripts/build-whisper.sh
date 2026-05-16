@@ -4,7 +4,7 @@ set -euo pipefail
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 WHISPER_DIR="$ROOT_DIR/third_party/whisper.cpp"
 
-if [[ ! -d "$WHISPER_DIR/.git" ]]; then
+if [[ ! -d "$WHISPER_DIR/bindings/go" ]] || ! git -C "$WHISPER_DIR" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
   echo "third_party/whisper.cpp is missing"
   echo "Run: git submodule add https://github.com/ggml-org/whisper.cpp third_party/whisper.cpp"
   exit 1

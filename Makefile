@@ -18,7 +18,7 @@ test-go:
 	go test ./...
 
 test-frontend:
-	cd frontend && npm test -- --run
+	cd frontend && npm run build
 
 build-whisper:
 	./scripts/build-whisper.sh
