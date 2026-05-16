@@ -32,6 +32,7 @@ type App struct {
 	emitEvent       eventEmitter
 	transcriptionMu sync.Mutex
 	transcription   map[string]context.CancelFunc
+	jobs            sync.WaitGroup
 }
 
 type transcriptionService interface {
@@ -94,6 +95,9 @@ func (a *App) shutdown(ctx context.Context) {
 	a.cancelAllTranscriptions()
 	if a.modelManager != nil {
 		a.modelManager.CancelAll()
+	}
+	if !a.waitForJobs(5 * time.Second) {
+		log.Printf("timed out waiting for background jobs to stop")
 	}
 	if a.service != nil {
 		if err := a.service.Close(); err != nil {
@@ -167,7 +171,10 @@ func (a *App) DownloadModel(modelID string) error {
 		return fmt.Errorf("model manager is not initialized")
 	}
 
+	a.jobs.Add(1)
 	go func() {
+		defer a.jobs.Done()
+
 		err := a.modelManager.Download(a.ctx, modelID, func(event domain.ProgressEvent) {
 			runtime.EventsEmit(a.ctx, "model-download-progress", event)
 		})
@@ -218,7 +225,9 @@ func (a *App) Transcribe(source domain.AudioSource, model domain.ModelInfo) (Tra
 		Model:  model,
 	})
 
+	a.jobs.Add(1)
 	go func() {
+		defer a.jobs.Done()
 		defer cleanup()
 
 		started := time.Now()
@@ -299,6 +308,21 @@ func (a *App) cancelAllTranscriptions() {
 
 	for _, cancel := range cancels {
 		cancel()
+	}
+}
+
+func (a *App) waitForJobs(timeout time.Duration) bool {
+	done := make(chan struct{})
+	go func() {
+		a.jobs.Wait()
+		close(done)
+	}()
+
+	select {
+	case <-done:
+		return true
+	case <-time.After(timeout):
+		return false
 	}
 }
 

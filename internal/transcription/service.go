@@ -2,7 +2,6 @@ package transcription
 
 import (
 	"context"
-	"sync"
 	"time"
 
 	"github.com/google/uuid"
@@ -20,17 +19,18 @@ type Request struct {
 }
 
 type Service struct {
-	decoder  audio.Decoder
-	engine   engine.TranscriptionEngine
-	engineMu sync.Mutex
-	store    *session.Store
+	decoder    audio.Decoder
+	engine     engine.TranscriptionEngine
+	engineSlot chan struct{}
+	store      *session.Store
 }
 
 func NewService(decoder audio.Decoder, engine engine.TranscriptionEngine, store *session.Store) *Service {
 	return &Service{
-		decoder: decoder,
-		engine:  engine,
-		store:   store,
+		decoder:    decoder,
+		engine:     engine,
+		engineSlot: make(chan struct{}, 1),
+		store:      store,
 	}
 }
 
@@ -40,20 +40,21 @@ func (service *Service) Transcribe(ctx context.Context, request Request, progres
 		return domain.TranscriptSession{}, err
 	}
 
-	service.engineMu.Lock()
+	release, err := service.acquireEngine(ctx)
+	if err != nil {
+		return domain.TranscriptSession{}, err
+	}
+	defer release()
 
 	if err := service.engine.LoadModel(ctx, request.Model); err != nil {
-		service.engineMu.Unlock()
 		return domain.TranscriptSession{}, err
 	}
 
 	segments, err := service.engine.Transcribe(ctx, input, request.Options, progress)
 	if err != nil {
-		service.engineMu.Unlock()
 		return domain.TranscriptSession{}, err
 	}
 	engineID := service.engine.ID()
-	service.engineMu.Unlock()
 
 	now := time.Now().UTC()
 	original := append([]domain.TranscriptSegment(nil), segments...)
@@ -78,8 +79,22 @@ func (service *Service) Transcribe(ctx context.Context, request Request, progres
 }
 
 func (service *Service) Close() error {
-	service.engineMu.Lock()
-	defer service.engineMu.Unlock()
+	release, err := service.acquireEngine(context.Background())
+	if err != nil {
+		return err
+	}
+	defer release()
 
 	return service.engine.Close()
+}
+
+func (service *Service) acquireEngine(ctx context.Context) (func(), error) {
+	select {
+	case service.engineSlot <- struct{}{}:
+		return func() {
+			<-service.engineSlot
+		}, nil
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
 }

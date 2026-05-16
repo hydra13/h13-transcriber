@@ -136,6 +136,44 @@ func (checker *interleavingEngine) Close() error {
 	return nil
 }
 
+type blockingEngine struct {
+	started chan struct{}
+	release chan struct{}
+	once    sync.Once
+}
+
+func newBlockingEngine() *blockingEngine {
+	return &blockingEngine{
+		started: make(chan struct{}),
+		release: make(chan struct{}),
+	}
+}
+
+func (blocker *blockingEngine) ID() string {
+	return "blocking"
+}
+
+func (blocker *blockingEngine) LoadModel(ctx context.Context, model domain.ModelInfo) error {
+	return nil
+}
+
+func (blocker *blockingEngine) Transcribe(ctx context.Context, input audio.PCMInput, options engine.TranscriptionOptions, progress func(domain.ProgressEvent)) ([]domain.TranscriptSegment, error) {
+	blocker.once.Do(func() {
+		close(blocker.started)
+	})
+	select {
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	case <-blocker.release:
+		return []domain.TranscriptSegment{{ID: "segment-001", Text: "done"}}, nil
+	}
+}
+
+func (blocker *blockingEngine) Close() error {
+	close(blocker.release)
+	return nil
+}
+
 func TestServiceTranscribeCreatesAndSavesSession(t *testing.T) {
 	dir := t.TempDir()
 	decoder := &fakeDecoder{input: audio.PCMInput{Samples: []float32{0.1, 0.2}, SampleRate: 16000, DurationMS: 2000}}
@@ -250,6 +288,70 @@ func TestServiceTranscribeSerializesEngineUseAcrossConcurrentRequests(t *testing
 	case err := <-checker.errs:
 		t.Fatalf("engine interleaving detected: %v", err)
 	default:
+	}
+}
+
+func TestServiceTranscribeReturnsContextErrorWhileWaitingForEngineSlot(t *testing.T) {
+	blocker := newBlockingEngine()
+	service := NewService(
+		fixedDecoder{input: audio.PCMInput{Samples: []float32{0.1}, SampleRate: 16000, DurationMS: 100}},
+		blocker,
+		session.NewStore(t.TempDir()),
+	)
+	firstCtx, cancelFirst := context.WithCancel(context.Background())
+	defer cancelFirst()
+
+	firstDone := make(chan error, 1)
+	go func() {
+		_, err := service.Transcribe(firstCtx, Request{
+			Source: domain.AudioSource{Path: "/audio/a.wav", Name: "a.wav"},
+			Model:  domain.ModelInfo{ID: "model-a", Name: "Model A"},
+		}, nil)
+		firstDone <- err
+	}()
+
+	select {
+	case <-blocker.started:
+	case <-time.After(time.Second):
+		t.Fatal("first Transcribe() did not enter engine")
+	}
+
+	secondCtx, cancelSecond := context.WithCancel(context.Background())
+	cancelSecond()
+
+	started := time.Now()
+	secondDone := make(chan error, 1)
+	go func() {
+		_, err := service.Transcribe(secondCtx, Request{
+			Source: domain.AudioSource{Path: "/audio/b.wav", Name: "b.wav"},
+			Model:  domain.ModelInfo{ID: "model-b", Name: "Model B"},
+		}, nil)
+		secondDone <- err
+	}()
+
+	var err error
+	select {
+	case err = <-secondDone:
+	case <-time.After(100 * time.Millisecond):
+		cancelFirst()
+		<-firstDone
+		t.Fatal("second Transcribe() did not return promptly after context cancellation while waiting for engine slot")
+	}
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("second Transcribe() error = %v, want %v", err, context.Canceled)
+	}
+	if elapsed := time.Since(started); elapsed > 100*time.Millisecond {
+		t.Fatalf("second Transcribe() waited %s for engine slot after context cancellation", elapsed)
+	}
+
+	cancelFirst()
+	select {
+	case err := <-firstDone:
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("first Transcribe() error = %v, want %v", err, context.Canceled)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("first Transcribe() did not finish after cancellation")
 	}
 }
 

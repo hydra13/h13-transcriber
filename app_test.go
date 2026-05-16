@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"sync"
 	"testing"
 	"time"
 
@@ -180,5 +181,93 @@ func TestAppTranscribeReturnsJobImmediatelyAndJobCanBeCanceled(t *testing.T) {
 	case <-jobCtx.Done():
 	case <-time.After(time.Second):
 		t.Fatal("CancelTranscription() did not cancel returned job")
+	}
+}
+
+type shutdownAwareTranscriptionService struct {
+	started          chan context.Context
+	done             chan struct{}
+	closed           chan struct{}
+	mu               sync.Mutex
+	closedBeforeDone bool
+}
+
+func newShutdownAwareTranscriptionService() *shutdownAwareTranscriptionService {
+	return &shutdownAwareTranscriptionService{
+		started: make(chan context.Context, 1),
+		done:    make(chan struct{}),
+		closed:  make(chan struct{}),
+	}
+}
+
+func (service *shutdownAwareTranscriptionService) Transcribe(ctx context.Context, _ transcription.Request, _ func(domain.ProgressEvent)) (domain.TranscriptSession, error) {
+	defer close(service.done)
+	service.started <- ctx
+	<-ctx.Done()
+	return domain.TranscriptSession{}, ctx.Err()
+}
+
+func (service *shutdownAwareTranscriptionService) Close() error {
+	select {
+	case <-service.done:
+	default:
+		service.mu.Lock()
+		service.closedBeforeDone = true
+		service.mu.Unlock()
+		close(service.closed)
+		return nil
+	}
+	close(service.closed)
+	return nil
+}
+
+func (service *shutdownAwareTranscriptionService) wasClosedBeforeDone() bool {
+	service.mu.Lock()
+	defer service.mu.Unlock()
+	return service.closedBeforeDone
+}
+
+func TestAppShutdownCancelsJobsAndWaitsBeforeClosingService(t *testing.T) {
+	service := newShutdownAwareTranscriptionService()
+	app := NewApp("")
+	app.ctx = context.Background()
+	app.service = service
+	app.emitEvent = func(context.Context, string, ...interface{}) {}
+
+	if _, err := app.Transcribe(domain.AudioSource{Path: "sample.wav"}, domain.ModelInfo{ID: "tiny"}); err != nil {
+		t.Fatal(err)
+	}
+
+	select {
+	case <-service.started:
+	case <-time.After(time.Second):
+		t.Fatal("Transcribe() did not start service in background")
+	}
+
+	app.shutdown(context.Background())
+
+	if service.wasClosedBeforeDone() {
+		t.Fatal("shutdown() closed service before transcription job observed cancellation")
+	}
+	select {
+	case <-service.closed:
+	default:
+		t.Fatal("shutdown() did not close transcription service")
+	}
+}
+
+func TestAppWaitForJobsReturnsTrueAfterJobDone(t *testing.T) {
+	app := NewApp("")
+	release := make(chan struct{})
+
+	app.jobs.Add(1)
+	go func() {
+		defer app.jobs.Done()
+		<-release
+	}()
+
+	close(release)
+	if !app.waitForJobs(time.Second) {
+		t.Fatal("waitForJobs() = false, want true after job completes")
 	}
 }
