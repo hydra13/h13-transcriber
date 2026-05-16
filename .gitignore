@@ -1,2 +1,10 @@
 .DS_Store
 .worktrees/
+.superpowers/
+build/
+dist/
+frontend/dist/
+frontend/node_modules/
+models/
+*.tmp
+*.log
