@@ -4,6 +4,7 @@ go 1.23.0
 
 require (
 	github.com/faiface/beep v1.1.0
+	github.com/ggerganov/whisper.cpp/bindings/go v0.0.0
 	github.com/wailsapp/wails/v2 v2.12.0
 )
 
@@ -40,3 +41,5 @@ require (
 )
 
 // replace github.com/wailsapp/wails/v2 v2.12.0 => /Users/hydra13/.gvm/pkgsets/go1.24.2/global/pkg/mod
+
+replace github.com/ggerganov/whisper.cpp/bindings/go => ./third_party/whisper.cpp/bindings/go
