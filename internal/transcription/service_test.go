@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"reflect"
 	"testing"
 
 	"H13Transcriber/internal/audio"
@@ -25,6 +26,44 @@ func (decoder *fakeDecoder) Decode(path string) (audio.PCMInput, error) {
 		return audio.PCMInput{}, decoder.err
 	}
 	return decoder.input, nil
+}
+
+type recordingEngine struct {
+	loadErr         error
+	transcribeErr   error
+	segments        []domain.TranscriptSegment
+	loadCalls       int
+	transcribeCalls int
+	model           domain.ModelInfo
+	input           audio.PCMInput
+	options         engine.TranscriptionOptions
+}
+
+func (recorder *recordingEngine) ID() string {
+	return "recording"
+}
+
+func (recorder *recordingEngine) LoadModel(ctx context.Context, model domain.ModelInfo) error {
+	recorder.loadCalls++
+	recorder.model = model
+	return recorder.loadErr
+}
+
+func (recorder *recordingEngine) Transcribe(ctx context.Context, input audio.PCMInput, options engine.TranscriptionOptions, progress func(domain.ProgressEvent)) ([]domain.TranscriptSegment, error) {
+	recorder.transcribeCalls++
+	recorder.input = input
+	recorder.options = options
+	if recorder.transcribeErr != nil {
+		return nil, recorder.transcribeErr
+	}
+	if progress != nil {
+		progress(domain.ProgressEvent{Kind: "transcription", Progress: 1})
+	}
+	return recorder.segments, nil
+}
+
+func (recorder *recordingEngine) Close() error {
+	return nil
 }
 
 func TestServiceTranscribeCreatesAndSavesSession(t *testing.T) {
@@ -116,7 +155,8 @@ func TestServiceTranscribeReturnsIndependentOriginalAndEditedSlices(t *testing.T
 
 func TestServiceTranscribePropagatesDecoderError(t *testing.T) {
 	wantErr := errors.New("decode failed")
-	service := NewService(&fakeDecoder{err: wantErr}, engine.NewFakeEngine(nil), session.NewStore(t.TempDir()))
+	engine := &recordingEngine{}
+	service := NewService(&fakeDecoder{err: wantErr}, engine, session.NewStore(t.TempDir()))
 
 	_, err := service.Transcribe(context.Background(), Request{
 		Source: domain.AudioSource{Path: "/audio/broken.wav", Name: "broken.wav"},
@@ -124,6 +164,12 @@ func TestServiceTranscribePropagatesDecoderError(t *testing.T) {
 	}, nil)
 	if !errors.Is(err, wantErr) {
 		t.Fatalf("Transcribe() error = %v, want %v", err, wantErr)
+	}
+	if engine.loadCalls != 0 {
+		t.Fatalf("LoadModel() calls = %d, want 0", engine.loadCalls)
+	}
+	if engine.transcribeCalls != 0 {
+		t.Fatalf("Transcribe() calls = %d, want 0", engine.transcribeCalls)
 	}
 }
 
@@ -140,5 +186,101 @@ func TestServiceTranscribePropagatesStoreError(t *testing.T) {
 	}, nil)
 	if err == nil {
 		t.Fatal("Transcribe() error = nil, want store error")
+	}
+}
+
+func TestServiceTranscribePropagatesLoadErrorWithoutSavingSession(t *testing.T) {
+	dir := t.TempDir()
+	wantErr := errors.New("load failed")
+	engine := &recordingEngine{loadErr: wantErr}
+	service := NewService(&fakeDecoder{}, engine, session.NewStore(dir))
+
+	_, err := service.Transcribe(context.Background(), Request{
+		Source: domain.AudioSource{Path: "/audio/meeting.wav", Name: "meeting.wav"},
+		Model:  domain.ModelInfo{ID: "base", Name: "Base"},
+	}, nil)
+	if !errors.Is(err, wantErr) {
+		t.Fatalf("Transcribe() error = %v, want %v", err, wantErr)
+	}
+	if engine.loadCalls != 1 {
+		t.Fatalf("LoadModel() calls = %d, want 1", engine.loadCalls)
+	}
+	if engine.transcribeCalls != 0 {
+		t.Fatalf("Transcribe() calls = %d, want 0", engine.transcribeCalls)
+	}
+	assertSessionDirEmpty(t, dir)
+}
+
+func TestServiceTranscribePropagatesTranscribeErrorWithoutSavingSession(t *testing.T) {
+	dir := t.TempDir()
+	wantErr := errors.New("transcribe failed")
+	engine := &recordingEngine{transcribeErr: wantErr}
+	service := NewService(&fakeDecoder{}, engine, session.NewStore(dir))
+
+	_, err := service.Transcribe(context.Background(), Request{
+		Source: domain.AudioSource{Path: "/audio/meeting.wav", Name: "meeting.wav"},
+		Model:  domain.ModelInfo{ID: "base", Name: "Base"},
+	}, nil)
+	if !errors.Is(err, wantErr) {
+		t.Fatalf("Transcribe() error = %v, want %v", err, wantErr)
+	}
+	if engine.loadCalls != 1 {
+		t.Fatalf("LoadModel() calls = %d, want 1", engine.loadCalls)
+	}
+	if engine.transcribeCalls != 1 {
+		t.Fatalf("Transcribe() calls = %d, want 1", engine.transcribeCalls)
+	}
+	assertSessionDirEmpty(t, dir)
+}
+
+func TestServiceTranscribeForwardsModelInputAndOptions(t *testing.T) {
+	dir := t.TempDir()
+	input := audio.PCMInput{Samples: []float32{0.1, 0.2}, SampleRate: 16000, DurationMS: 2000}
+	recorder := &recordingEngine{
+		segments: []domain.TranscriptSegment{{ID: "segment-001", Text: "hello"}},
+	}
+	service := NewService(&fakeDecoder{input: input}, recorder, session.NewStore(dir))
+	request := Request{
+		Source: domain.AudioSource{Path: "/audio/meeting.wav", Name: "meeting.wav"},
+		Model:  domain.ModelInfo{ID: "base", Name: "Base", Path: "/models/base.bin"},
+		Options: engine.TranscriptionOptions{
+			Language:           "ru",
+			TranslateToEnglish: true,
+			UseBeamSearch:      true,
+			BeamSize:           8,
+			InitialPrompt:      "context",
+		},
+	}
+
+	got, err := service.Transcribe(context.Background(), request, nil)
+	if err != nil {
+		t.Fatalf("Transcribe() error = %v", err)
+	}
+	if got.EngineID != "recording" {
+		t.Fatalf("EngineID = %q, want recording", got.EngineID)
+	}
+	if !reflect.DeepEqual(recorder.model, request.Model) {
+		t.Fatalf("LoadModel() model = %#v, want %#v", recorder.model, request.Model)
+	}
+	if !reflect.DeepEqual(recorder.input, input) {
+		t.Fatalf("Transcribe() input = %#v, want %#v", recorder.input, input)
+	}
+	if !reflect.DeepEqual(recorder.options, request.Options) {
+		t.Fatalf("Transcribe() options = %#v, want %#v", recorder.options, request.Options)
+	}
+}
+
+func assertSessionDirEmpty(t *testing.T, dir string) {
+	t.Helper()
+
+	entries, err := os.ReadDir(dir)
+	if errors.Is(err, os.ErrNotExist) {
+		return
+	}
+	if err != nil {
+		t.Fatalf("ReadDir() error = %v", err)
+	}
+	if len(entries) != 0 {
+		t.Fatalf("session dir entries = %v, want empty", entries)
 	}
 }

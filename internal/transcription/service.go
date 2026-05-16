@@ -33,12 +33,12 @@ func NewService(decoder audio.Decoder, engine engine.TranscriptionEngine, store 
 }
 
 func (service *Service) Transcribe(ctx context.Context, request Request, progress func(domain.ProgressEvent)) (domain.TranscriptSession, error) {
-	if err := service.engine.LoadModel(ctx, request.Model); err != nil {
+	input, err := service.decoder.Decode(request.Source.Path)
+	if err != nil {
 		return domain.TranscriptSession{}, err
 	}
 
-	input, err := service.decoder.Decode(request.Source.Path)
-	if err != nil {
+	if err := service.engine.LoadModel(ctx, request.Model); err != nil {
 		return domain.TranscriptSession{}, err
 	}
 
