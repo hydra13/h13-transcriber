@@ -68,6 +68,29 @@ describe('ModelPanel', () => {
     expect(screen.getByRole('progressbar', { name: /downloading base/i })).toHaveAttribute('aria-valuenow', '42')
   })
 
+  it('replaces the download action with cancel while a model is downloading', () => {
+    const progress: ProgressEvent = {
+      jobId: 'base',
+      kind: 'model-download',
+      progress: 0.42,
+      message: 'Downloading base',
+    }
+
+    render(
+      <ModelPanel
+        models={[missingModel]}
+        selected={null}
+        progress={progress}
+        onSelect={vi.fn()}
+        onDownload={vi.fn()}
+        onCancelDownload={vi.fn()}
+      />,
+    )
+
+    expect(screen.getByRole('button', { name: /cancel download base/i })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /^download base$/i })).not.toBeInTheDocument()
+  })
+
   it('disables model actions when locked', () => {
     const onSelect = vi.fn()
     const onDownload = vi.fn()

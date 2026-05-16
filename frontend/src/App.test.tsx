@@ -286,7 +286,8 @@ describe('App workflow', () => {
     await renderApp()
     fireEvent.click(await screen.findByRole('button', { name: /download base/i }))
 
-    expect(screen.getByRole('button', { name: /^download base$/i })).toBeDisabled()
+    expect(screen.getByRole('button', { name: /cancel download base/i })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /^download base$/i })).not.toBeInTheDocument()
     expect(screen.getByRole('button', { name: /download small/i })).toBeDisabled()
   })
 

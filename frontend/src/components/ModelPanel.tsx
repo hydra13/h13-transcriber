@@ -38,8 +38,8 @@ export function ModelPanel({
         const activeProgress = progress?.jobId === model.id && progress.progress < 1 ? progress : null
 
         return (
-          <article key={model.id} className="rounded-md border border-zinc-200 bg-white p-3">
-            <div className="flex items-start justify-between gap-3">
+          <article key={model.id} className="overflow-hidden rounded-md border border-zinc-200 bg-white p-3">
+            <div className="grid gap-3 xl:grid-cols-[minmax(0,1fr)_auto] xl:items-start">
               <div className="min-w-0">
                 <div className="truncate text-sm font-medium text-zinc-900">{model.name}</div>
                 <div className="mt-1 line-clamp-2 text-xs leading-5 text-zinc-500">{model.description}</div>
@@ -55,19 +55,16 @@ export function ModelPanel({
                   {isSelected ? 'Selected' : 'Select'}
                 </Button>
               ) : (
-                <div className="flex shrink-0 gap-2">
-                  <Button
-                    aria-label={`Download ${model.name}`}
-                    disabled={disabled || Boolean(activeProgress)}
-                    onClick={() => onDownload(model)}
-                  >
-                    <Download className="size-4" aria-hidden="true" />
-                    Download
-                  </Button>
-                  {activeProgress && (
+                <div className="flex min-w-0 max-w-full flex-wrap gap-2 xl:justify-end">
+                  {activeProgress ? (
                     <Button aria-label={`Cancel download ${model.name}`} onClick={() => onCancelDownload(model)}>
                       <X className="size-4" aria-hidden="true" />
                       Cancel
+                    </Button>
+                  ) : (
+                    <Button aria-label={`Download ${model.name}`} disabled={disabled} onClick={() => onDownload(model)}>
+                      <Download className="size-4" aria-hidden="true" />
+                      Download
                     </Button>
                   )}
                 </div>
