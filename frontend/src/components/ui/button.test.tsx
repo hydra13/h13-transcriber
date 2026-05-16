@@ -16,4 +16,16 @@ describe('Button', () => {
     expect(button).toHaveClass('inline-flex')
     expect(button).toHaveClass('min-w-24')
   })
+
+  it('defaults to a non-submit button type and allows overrides', () => {
+    render(
+      <>
+        <Button>Default action</Button>
+        <Button type="submit">Submit action</Button>
+      </>,
+    )
+
+    expect(screen.getByRole('button', { name: 'Default action' })).toHaveAttribute('type', 'button')
+    expect(screen.getByRole('button', { name: 'Submit action' })).toHaveAttribute('type', 'submit')
+  })
 })
