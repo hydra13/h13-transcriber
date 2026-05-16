@@ -11,6 +11,13 @@ const segment: TranscriptSegment = {
   text: 'Original sentence.',
 }
 
+const secondSegment: TranscriptSegment = {
+  id: 'segment-2',
+  startMs: 3000,
+  endMs: 4500,
+  text: 'Second sentence.',
+}
+
 describe('TranscriptEditor', () => {
   it('shows an empty transcript placeholder', () => {
     render(<TranscriptEditor segments={[]} onChange={vi.fn()} />)
@@ -18,15 +25,30 @@ describe('TranscriptEditor', () => {
     expect(screen.getByText(/transcript will appear/i)).toBeInTheDocument()
   })
 
-  it('emits a copied segment list when segment text changes', () => {
-    const onChange = vi.fn()
-    render(<TranscriptEditor segments={[segment]} onChange={onChange} />)
+  it('renders the transcript as one editable text field', () => {
+    render(<TranscriptEditor segments={[segment, secondSegment]} onChange={vi.fn()} />)
 
-    fireEvent.change(screen.getByRole('textbox', { name: /segment 00:00:01/i }), {
-      target: { value: 'Edited sentence.' },
+    expect(screen.getByRole('textbox', { name: /^transcript$/i })).toHaveValue(
+      'Original sentence.\nSecond sentence.',
+    )
+    expect(screen.queryByRole('textbox', { name: /segment/i })).not.toBeInTheDocument()
+    expect(screen.queryByText('00:00:01 - 00:00:02')).not.toBeInTheDocument()
+  })
+
+  it('emits a single edited transcript segment when text changes', () => {
+    const onChange = vi.fn()
+    render(<TranscriptEditor segments={[segment, secondSegment]} onChange={onChange} />)
+
+    fireEvent.change(screen.getByRole('textbox', { name: /^transcript$/i }), {
+      target: { value: 'Edited transcript.' },
     })
 
-    expect(screen.getByText('00:00:01 - 00:00:02')).toBeInTheDocument()
-    expect(onChange).toHaveBeenCalledWith([{ ...segment, text: 'Edited sentence.' }])
+    expect(onChange).toHaveBeenCalledWith([
+      {
+        ...segment,
+        endMs: secondSegment.endMs,
+        text: 'Edited transcript.',
+      },
+    ])
   })
 })
