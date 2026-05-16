@@ -5,6 +5,10 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
+
+	"H13Transcriber/internal/domain"
+	"H13Transcriber/internal/transcription"
 )
 
 func TestOpenAudioFileReturnsNameAndSize(t *testing.T) {
@@ -118,5 +122,63 @@ func TestAppCancelAllTranscriptionsCancelsEveryRegisteredJob(t *testing.T) {
 	}
 	if err := jobB.Err(); err != context.Canceled {
 		t.Fatalf("job B context err = %v, want %v", err, context.Canceled)
+	}
+}
+
+type blockingTranscriptionService struct {
+	started chan context.Context
+	release chan struct{}
+}
+
+func newBlockingTranscriptionService() *blockingTranscriptionService {
+	return &blockingTranscriptionService{
+		started: make(chan context.Context, 1),
+		release: make(chan struct{}),
+	}
+}
+
+func (service *blockingTranscriptionService) Transcribe(ctx context.Context, _ transcription.Request, _ func(domain.ProgressEvent)) (domain.TranscriptSession, error) {
+	service.started <- ctx
+	select {
+	case <-ctx.Done():
+		return domain.TranscriptSession{}, ctx.Err()
+	case <-service.release:
+		return domain.TranscriptSession{ID: "session-001"}, nil
+	}
+}
+
+func (service *blockingTranscriptionService) Close() error {
+	close(service.release)
+	return nil
+}
+
+func TestAppTranscribeReturnsJobImmediatelyAndJobCanBeCanceled(t *testing.T) {
+	service := newBlockingTranscriptionService()
+	app := NewApp("")
+	app.ctx = context.Background()
+	app.service = service
+	app.emitEvent = func(context.Context, string, ...interface{}) {}
+
+	job, err := app.Transcribe(domain.AudioSource{Path: "sample.wav"}, domain.ModelInfo{ID: "tiny"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if job.ID == "" {
+		t.Fatal("Transcribe() job ID is empty")
+	}
+
+	var jobCtx context.Context
+	select {
+	case jobCtx = <-service.started:
+	case <-time.After(time.Second):
+		t.Fatal("Transcribe() did not start service in background")
+	}
+
+	app.CancelTranscription(job.ID)
+
+	select {
+	case <-jobCtx.Done():
+	case <-time.After(time.Second):
+		t.Fatal("CancelTranscription() did not cancel returned job")
 	}
 }

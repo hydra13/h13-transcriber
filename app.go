@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log"
 	"os"
 	"path/filepath"
 	"strings"
@@ -27,14 +28,47 @@ type App struct {
 	ctx             context.Context
 	initialPath     string
 	modelManager    *models.Manager
-	service         *transcription.Service
+	service         transcriptionService
+	emitEvent       eventEmitter
 	transcriptionMu sync.Mutex
 	transcription   map[string]context.CancelFunc
+}
+
+type transcriptionService interface {
+	Transcribe(context.Context, transcription.Request, func(domain.ProgressEvent)) (domain.TranscriptSession, error)
+	Close() error
+}
+
+type eventEmitter func(context.Context, string, ...interface{})
+
+type TranscriptionJob struct {
+	ID string `json:"id"`
+}
+
+type TranscriptionStartedEvent struct {
+	JobID  string             `json:"jobId"`
+	Source domain.AudioSource `json:"source"`
+	Model  domain.ModelInfo   `json:"model"`
+}
+
+type TranscriptionCompleteEvent struct {
+	JobID   string                   `json:"jobId"`
+	Session domain.TranscriptSession `json:"session"`
+}
+
+type TranscriptionCanceledEvent struct {
+	JobID string `json:"jobId"`
+}
+
+type TranscriptionErrorEvent struct {
+	JobID string `json:"jobId"`
+	Error string `json:"error"`
 }
 
 func NewApp(initialPath string) *App {
 	return &App{
 		initialPath:   initialPath,
+		emitEvent:     runtime.EventsEmit,
 		transcription: make(map[string]context.CancelFunc),
 	}
 }
@@ -62,7 +96,9 @@ func (a *App) shutdown(ctx context.Context) {
 		a.modelManager.CancelAll()
 	}
 	if a.service != nil {
-		_ = a.service.Close()
+		if err := a.service.Close(); err != nil {
+			log.Printf("close transcription service: %v", err)
+		}
 	}
 }
 
@@ -165,37 +201,62 @@ func (a *App) CancelTranscription(jobID string) {
 	a.cancelTranscription(jobID)
 }
 
-func (a *App) Transcribe(source domain.AudioSource, model domain.ModelInfo) (domain.TranscriptSession, error) {
+func (a *App) Transcribe(source domain.AudioSource, model domain.ModelInfo) (TranscriptionJob, error) {
 	if a.ctx == nil {
-		return domain.TranscriptSession{}, fmt.Errorf("app is not started")
+		return TranscriptionJob{}, fmt.Errorf("app is not started")
 	}
 	if a.service == nil {
-		return domain.TranscriptSession{}, fmt.Errorf("transcription service is not initialized")
+		return TranscriptionJob{}, fmt.Errorf("transcription service is not initialized")
 	}
 
 	jobID := uuid.NewString()
 	jobCtx, cleanup := a.registerTranscriptionCancel(a.ctx, jobID)
-	defer cleanup()
 
-	started := time.Now()
-	transcript, err := a.service.Transcribe(jobCtx, transcription.Request{
+	a.emit("transcription-started", TranscriptionStartedEvent{
+		JobID:  jobID,
 		Source: source,
 		Model:  model,
-	}, func(event domain.ProgressEvent) {
-		event.JobID = jobID
-		runtime.EventsEmit(a.ctx, "transcription-progress", event)
 	})
-	if err != nil {
-		return domain.TranscriptSession{}, err
-	}
 
-	runtime.EventsEmit(a.ctx, "transcription-progress", domain.ProgressEvent{
-		JobID:    jobID,
-		Kind:     "transcription",
-		Progress: 1,
-		Message:  time.Since(started).String(),
-	})
-	return transcript, nil
+	go func() {
+		defer cleanup()
+
+		started := time.Now()
+		transcript, err := a.service.Transcribe(jobCtx, transcription.Request{
+			Source: source,
+			Model:  model,
+		}, func(event domain.ProgressEvent) {
+			event.JobID = jobID
+			a.emit("transcription-progress", event)
+		})
+		if err != nil {
+			if errors.Is(err, context.Canceled) {
+				a.emit("transcription-canceled", TranscriptionCanceledEvent{JobID: jobID})
+				return
+			}
+			a.emit("transcription-error", TranscriptionErrorEvent{JobID: jobID, Error: err.Error()})
+			return
+		}
+
+		a.emit("transcription-progress", domain.ProgressEvent{
+			JobID:    jobID,
+			Kind:     "transcription",
+			Progress: 1,
+			Message:  time.Since(started).String(),
+		})
+		a.emit("transcription-complete", TranscriptionCompleteEvent{
+			JobID:   jobID,
+			Session: transcript,
+		})
+	}()
+	return TranscriptionJob{ID: jobID}, nil
+}
+
+func (a *App) emit(eventName string, data ...interface{}) {
+	if a.emitEvent == nil || a.ctx == nil {
+		return
+	}
+	a.emitEvent(a.ctx, eventName, data...)
 }
 
 func (a *App) registerTranscriptionCancel(ctx context.Context, jobID string) (context.Context, func()) {
