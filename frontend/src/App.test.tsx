@@ -8,6 +8,7 @@ const mocks = vi.hoisted(() => {
   return {
     eventHandlers,
     DownloadModel: vi.fn(),
+    ExportMarkdown: vi.fn(),
     EventsOn: vi.fn((name: string, handler: (payload: unknown) => void) => {
       eventHandlers.set(name, handler)
       return vi.fn()
@@ -22,6 +23,7 @@ const mocks = vi.hoisted(() => {
 
 vi.mock('../wailsjs/go/main/App', () => ({
   DownloadModel: mocks.DownloadModel,
+  ExportMarkdown: mocks.ExportMarkdown,
   GetInitialInput: mocks.GetInitialInput,
   ListModels: mocks.ListModels,
   OpenAudioFile: mocks.OpenAudioFile,
@@ -99,6 +101,7 @@ describe('App workflow', () => {
     vi.clearAllMocks()
     mocks.eventHandlers.clear()
     mocks.DownloadModel.mockResolvedValue(undefined)
+    mocks.ExportMarkdown.mockResolvedValue('/exports/interview.md')
     mocks.GetInitialInput.mockResolvedValue(source)
     mocks.ListModels.mockResolvedValue([downloadedModel, missingModel])
     mocks.OpenAudioFile.mockResolvedValue(source)
@@ -121,6 +124,54 @@ describe('App workflow', () => {
 
     expect(await screen.findByDisplayValue('Completed transcript.')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: /transcribe/i })).toBeEnabled()
+  })
+
+  it('exports the edited transcript through the backend and reports the target path', async () => {
+    await renderApp()
+
+    const transcribe = await screen.findByRole('button', { name: /transcribe/i })
+    await waitFor(() => expect(transcribe).toBeEnabled())
+    fireEvent.click(transcribe)
+    await waitFor(() => expect(mocks.Transcribe).toHaveBeenCalledWith(source, downloadedModel))
+    mocks.eventHandlers.get('transcription-complete')?.({
+      jobId: 'job-1',
+      session: completedSession,
+    })
+
+    const segment = await screen.findByDisplayValue('Completed transcript.')
+    fireEvent.change(segment, { target: { value: 'Edited in the UI.' } })
+    const exportButton = screen.getByRole('button', { name: /export/i })
+    await waitFor(() => expect(exportButton).toBeEnabled())
+    fireEvent.click(exportButton)
+
+    await waitFor(() =>
+      expect(mocks.ExportMarkdown).toHaveBeenCalledWith({
+        ...completedSession,
+        edited: [{ ...completedSession.edited[0], text: 'Edited in the UI.' }],
+      }),
+    )
+    expect(await screen.findByText(/exported: \/exports\/interview\.md/i)).toBeInTheDocument()
+  })
+
+  it('reports canceled markdown export without changing the edited session', async () => {
+    mocks.ExportMarkdown.mockResolvedValue('')
+    await renderApp()
+
+    const transcribe = await screen.findByRole('button', { name: /transcribe/i })
+    await waitFor(() => expect(transcribe).toBeEnabled())
+    fireEvent.click(transcribe)
+    await waitFor(() => expect(mocks.Transcribe).toHaveBeenCalledWith(source, downloadedModel))
+    mocks.eventHandlers.get('transcription-complete')?.({
+      jobId: 'job-1',
+      session: completedSession,
+    })
+
+    const segment = await screen.findByDisplayValue('Completed transcript.')
+    fireEvent.change(segment, { target: { value: 'Unsaved canceled edit.' } })
+    fireEvent.click(await screen.findByRole('button', { name: /export/i }))
+
+    expect(await screen.findByText(/export canceled/i)).toBeInTheDocument()
+    expect(screen.getByDisplayValue('Unsaved canceled edit.')).toBeInTheDocument()
   })
 
   it('keeps completion that arrives before Transcribe returns the job id', async () => {

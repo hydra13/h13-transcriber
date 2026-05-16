@@ -9,6 +9,8 @@ export function CancelTranscription(arg1:string):Promise<void>;
 
 export function DownloadModel(arg1:string):Promise<void>;
 
+export function ExportMarkdown(arg1:domain.TranscriptSession):Promise<string>;
+
 export function GetInitialInput():Promise<domain.AudioSource>;
 
 export function ListModels():Promise<Array<domain.ModelInfo>>;
@@ -16,5 +18,7 @@ export function ListModels():Promise<Array<domain.ModelInfo>>;
 export function OpenAudioFile(arg1:string):Promise<domain.AudioSource>;
 
 export function PickAudioFile():Promise<domain.AudioSource>;
+
+export function SaveTranscript(arg1:domain.TranscriptSession):Promise<void>;
 
 export function Transcribe(arg1:domain.AudioSource,arg2:domain.ModelInfo):Promise<main.TranscriptionJob>;

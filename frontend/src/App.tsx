@@ -1,7 +1,8 @@
 import { Activity, AlertCircle } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
-import { DownloadModel, GetInitialInput, ListModels, OpenAudioFile, PickAudioFile, Transcribe } from '../wailsjs/go/main/App'
+import { DownloadModel, ExportMarkdown, GetInitialInput, ListModels, OpenAudioFile, PickAudioFile, Transcribe } from '../wailsjs/go/main/App'
+import type { domain as WailsDomain } from '../wailsjs/go/models'
 import { ImportPanel } from './components/ImportPanel'
 import { ModelPanel } from './components/ModelPanel'
 import { Toolbar } from './components/Toolbar'
@@ -36,6 +37,7 @@ function App() {
   const [transcriptionProgress, setTranscriptionProgress] = useState<ProgressEvent | null>(null)
   const [currentJobId, setCurrentJobId] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
+  const [exporting, setExporting] = useState(false)
   const [status, setStatus] = useState('Ready')
   const currentJobRef = useRef<string | null>(null)
   const isStartingTranscriptionRef = useRef(false)
@@ -145,6 +147,7 @@ function App() {
   }, [handleTerminalEvent, refreshModels])
 
   const canTranscribe = useMemo(() => Boolean(source && selectedModel?.downloaded), [source, selectedModel])
+  const canExport = useMemo(() => Boolean(session && segments.length > 0), [segments.length, session])
 
   async function handlePick() {
     try {
@@ -223,16 +226,32 @@ function App() {
     }
   }
 
-  function handleExport() {
-    setStatus('Export will be available in the next task')
+  async function handleExport() {
+    if (!session || segments.length === 0 || busy || exporting) {
+      return
+    }
+
+    const next = { ...session, edited: segments }
+    setExporting(true)
+    setStatus('Exporting Markdown')
+    try {
+      const path = await ExportMarkdown(next as unknown as WailsDomain.TranscriptSession)
+      setSession(next)
+      setStatus(path ? `Exported: ${path}` : 'Export canceled')
+    } catch (error) {
+      setStatus(`Export failed: ${String(error)}`)
+    } finally {
+      setExporting(false)
+    }
   }
 
   return (
     <main className="min-h-screen bg-zinc-100 text-zinc-950">
       <Toolbar
         canTranscribe={canTranscribe}
-        canExport={false}
-        isBusy={busy}
+        canExport={canExport}
+        isBusy={busy || exporting}
+        isTranscribing={busy}
         onTranscribe={handleTranscribe}
         onExport={handleExport}
       />

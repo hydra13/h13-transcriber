@@ -30,8 +30,11 @@ type App struct {
 	runCancel       context.CancelFunc
 	initialPath     string
 	modelManager    *models.Manager
+	sessionStore    *session.Store
 	service         transcriptionService
 	emitEvent       eventEmitter
+	saveFileDialog  saveFileDialog
+	now             func() time.Time
 	lifecycleMu     sync.Mutex
 	shuttingDown    bool
 	transcriptionMu sync.Mutex
@@ -48,6 +51,7 @@ type transcriptionService interface {
 }
 
 type eventEmitter func(context.Context, string, ...interface{})
+type saveFileDialog func(context.Context, runtime.SaveDialogOptions) (string, error)
 
 var errAppShuttingDown = errors.New("app is shutting down")
 
@@ -77,9 +81,11 @@ type TranscriptionErrorEvent struct {
 
 func NewApp(initialPath string) *App {
 	return &App{
-		initialPath:   initialPath,
-		emitEvent:     runtime.EventsEmit,
-		transcription: make(map[string]context.CancelFunc),
+		initialPath:    initialPath,
+		emitEvent:      runtime.EventsEmit,
+		saveFileDialog: runtime.SaveFileDialog,
+		now:            time.Now,
+		transcription:  make(map[string]context.CancelFunc),
 	}
 }
 
@@ -97,10 +103,11 @@ func (a *App) startup(ctx context.Context) {
 
 	dirs := paths.ForBase(base)
 	a.modelManager = models.NewManager(dirs.Models, modelcatalog.DefaultWhisperModels())
+	a.sessionStore = session.NewStore(dirs.Sessions)
 	a.service = transcription.NewService(
 		audio.NewBeepDecoder(),
 		engine.NewWhisperEngine(),
-		session.NewStore(dirs.Sessions),
+		a.sessionStore,
 	)
 }
 
@@ -184,6 +191,39 @@ func (a *App) PickAudioFile() (*domain.AudioSource, error) {
 		return nil, nil
 	}
 	return a.OpenAudioFile(path)
+}
+
+func (a *App) SaveTranscript(transcript domain.TranscriptSession) error {
+	return a.effectiveSessionStore().Save(transcript)
+}
+
+func (a *App) ExportMarkdown(transcript domain.TranscriptSession) (string, error) {
+	if a.ctx == nil {
+		return "", fmt.Errorf("app is not started")
+	}
+	if err := a.SaveTranscript(transcript); err != nil {
+		return "", err
+	}
+
+	target, err := a.effectiveSaveFileDialog()(a.ctx, runtime.SaveDialogOptions{
+		Title:           "Export Markdown",
+		DefaultFilename: defaultMarkdownFilename(transcript),
+		Filters: []runtime.FileFilter{
+			{DisplayName: "Markdown (*.md)", Pattern: "*.md"},
+		},
+	})
+	if err != nil {
+		return "", err
+	}
+	if target == "" {
+		return "", nil
+	}
+
+	markdown := domain.RenderMarkdown(transcript, a.effectiveNow()())
+	if err := os.WriteFile(target, []byte(markdown), 0o644); err != nil {
+		return "", err
+	}
+	return target, nil
 }
 
 func (a *App) ListModels() ([]domain.ModelInfo, error) {
@@ -343,6 +383,31 @@ func (a *App) runContextLocked() context.Context {
 	return context.Background()
 }
 
+func (a *App) effectiveSessionStore() *session.Store {
+	if a.sessionStore != nil {
+		return a.sessionStore
+	}
+	base, err := os.UserConfigDir()
+	if err != nil || base == "" {
+		base = os.TempDir()
+	}
+	return session.NewStore(paths.ForBase(base).Sessions)
+}
+
+func (a *App) effectiveSaveFileDialog() saveFileDialog {
+	if a.saveFileDialog != nil {
+		return a.saveFileDialog
+	}
+	return runtime.SaveFileDialog
+}
+
+func (a *App) effectiveNow() func() time.Time {
+	if a.now != nil {
+		return a.now
+	}
+	return time.Now
+}
+
 func (a *App) effectiveJobWaitTimeout() time.Duration {
 	if a.jobWaitTimeout > 0 {
 		return a.jobWaitTimeout
@@ -420,6 +485,18 @@ func (a *App) waitForJobs(timeout time.Duration) bool {
 	case <-time.After(timeout):
 		return false
 	}
+}
+
+func defaultMarkdownFilename(transcript domain.TranscriptSession) string {
+	name := strings.TrimSpace(transcript.SourceName)
+	if name == "" {
+		name = strings.TrimSpace(filepath.Base(transcript.SourcePath))
+	}
+	stem := strings.TrimSuffix(name, filepath.Ext(name))
+	if strings.TrimSpace(stem) == "" {
+		stem = "transcript"
+	}
+	return stem + ".md"
 }
 
 func isSupportedAudio(path string) bool {

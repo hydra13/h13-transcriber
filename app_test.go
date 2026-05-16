@@ -2,17 +2,22 @@ package main
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	"H13Transcriber/internal/domain"
 	"H13Transcriber/internal/models"
+	"H13Transcriber/internal/session"
 	"H13Transcriber/internal/transcription"
+
+	"github.com/wailsapp/wails/v2/pkg/runtime"
 )
 
 func TestOpenAudioFileReturnsNameAndSize(t *testing.T) {
@@ -87,6 +92,146 @@ func TestOpenAudioFileReturnsAbsolutePathForRelativeInput(t *testing.T) {
 	}
 	if source.Path != want {
 		t.Fatalf("Path = %q, want %q", source.Path, want)
+	}
+}
+
+func TestAppSaveTranscriptPersistsEditedSession(t *testing.T) {
+	dir := t.TempDir()
+	app := NewApp("")
+	app.sessionStore = session.NewStore(dir)
+	transcript := testTranscriptSession()
+	transcript.Edited[0].Text = "Edited transcript text."
+
+	if err := app.SaveTranscript(transcript); err != nil {
+		t.Fatal(err)
+	}
+
+	loaded, err := session.NewStore(dir).Load(transcript.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := loaded.Edited[0].Text; got != "Edited transcript text." {
+		t.Fatalf("saved edited text = %q, want edited transcript", got)
+	}
+}
+
+func TestAppExportMarkdownSavesTranscriptBeforeWritingEditedMarkdown(t *testing.T) {
+	dir := t.TempDir()
+	target := filepath.Join(t.TempDir(), "interview.md")
+	app := NewApp("")
+	app.ctx = context.Background()
+	app.sessionStore = session.NewStore(dir)
+	app.now = func() time.Time {
+		return time.Date(2026, 5, 16, 10, 30, 0, 0, time.UTC)
+	}
+	app.saveFileDialog = func(ctx context.Context, options runtime.SaveDialogOptions) (string, error) {
+		if ctx != app.ctx {
+			t.Fatalf("save dialog context = %v, want app context", ctx)
+		}
+		if options.DefaultFilename != "interview.md" {
+			t.Fatalf("default filename = %q, want interview.md", options.DefaultFilename)
+		}
+		if len(options.Filters) != 1 || options.Filters[0].Pattern != "*.md" {
+			t.Fatalf("filters = %#v, want markdown filter", options.Filters)
+		}
+		loaded, err := session.NewStore(dir).Load("session-1")
+		if err != nil {
+			t.Fatalf("transcript was not saved before dialog: %v", err)
+		}
+		if got := loaded.Edited[0].Text; got != "Edited export text." {
+			t.Fatalf("saved edited text before dialog = %q, want edited export text", got)
+		}
+		return target, nil
+	}
+	transcript := testTranscriptSession()
+	transcript.Original[0].Text = "Original text that should not be exported."
+	transcript.Edited[0].Text = "Edited export text."
+
+	got, err := app.ExportMarkdown(transcript)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got != target {
+		t.Fatalf("ExportMarkdown() path = %q, want %q", got, target)
+	}
+	data, err := os.ReadFile(target)
+	if err != nil {
+		t.Fatal(err)
+	}
+	markdown := string(data)
+	if !strings.Contains(markdown, "Edited export text.") {
+		t.Fatalf("exported markdown missing edited text:\n%s", markdown)
+	}
+	if strings.Contains(markdown, "Original text that should not be exported.") {
+		t.Fatalf("exported markdown used original text:\n%s", markdown)
+	}
+}
+
+func TestAppExportMarkdownCancelReturnsEmptyPathAndDoesNotWrite(t *testing.T) {
+	dir := t.TempDir()
+	app := NewApp("")
+	app.ctx = context.Background()
+	app.sessionStore = session.NewStore(dir)
+	app.saveFileDialog = func(context.Context, runtime.SaveDialogOptions) (string, error) {
+		return "", nil
+	}
+	transcript := testTranscriptSession()
+
+	got, err := app.ExportMarkdown(transcript)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got != "" {
+		t.Fatalf("ExportMarkdown() path = %q, want empty path on cancel", got)
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 1 || entries[0].Name() != "session-1.json" {
+		t.Fatalf("session dir entries after cancel = %#v, want only saved session JSON", entries)
+	}
+}
+
+func TestAppExportMarkdownReturnsDialogErrorWithoutWritingFile(t *testing.T) {
+	dir := t.TempDir()
+	target := filepath.Join(t.TempDir(), "should-not-exist.md")
+	wantErr := errors.New("dialog failed")
+	app := NewApp("")
+	app.ctx = context.Background()
+	app.sessionStore = session.NewStore(dir)
+	app.saveFileDialog = func(context.Context, runtime.SaveDialogOptions) (string, error) {
+		return target, wantErr
+	}
+
+	got, err := app.ExportMarkdown(testTranscriptSession())
+	if !errors.Is(err, wantErr) {
+		t.Fatalf("ExportMarkdown() error = %v, want %v", err, wantErr)
+	}
+	if got != "" {
+		t.Fatalf("ExportMarkdown() path = %q, want empty path on dialog error", got)
+	}
+	if _, err := os.Stat(target); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("target file exists after dialog error: %v", err)
+	}
+}
+
+func testTranscriptSession() domain.TranscriptSession {
+	return domain.TranscriptSession{
+		ID:         "session-1",
+		SourcePath: "/audio/interview.wav",
+		SourceName: "interview.wav",
+		CreatedAt:  time.Date(2026, 5, 16, 8, 20, 0, 0, time.UTC),
+		UpdatedAt:  time.Date(2026, 5, 16, 9, 0, 0, 0, time.UTC),
+		ModelID:    "tiny",
+		ModelName:  "Tiny",
+		EngineID:   "whisper.cpp",
+		Original: []domain.TranscriptSegment{
+			{ID: "segment-1", StartMS: 0, EndMS: 1200, Text: "Original transcript text."},
+		},
+		Edited: []domain.TranscriptSegment{
+			{ID: "segment-1", StartMS: 0, EndMS: 1200, Text: "Edited transcript text."},
+		},
 	}
 }
 

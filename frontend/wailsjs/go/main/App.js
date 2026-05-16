@@ -14,6 +14,10 @@ export function DownloadModel(arg1) {
   return window['go']['main']['App']['DownloadModel'](arg1);
 }
 
+export function ExportMarkdown(arg1) {
+  return window['go']['main']['App']['ExportMarkdown'](arg1);
+}
+
 export function GetInitialInput() {
   return window['go']['main']['App']['GetInitialInput']();
 }
@@ -28,6 +32,10 @@ export function OpenAudioFile(arg1) {
 
 export function PickAudioFile() {
   return window['go']['main']['App']['PickAudioFile']();
+}
+
+export function SaveTranscript(arg1) {
+  return window['go']['main']['App']['SaveTranscript'](arg1);
 }
 
 export function Transcribe(arg1, arg2) {
