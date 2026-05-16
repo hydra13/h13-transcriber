@@ -6,6 +6,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"unsafe"
 
 	"H13Transcriber/internal/audio"
 	"H13Transcriber/internal/domain"
@@ -171,6 +172,65 @@ func TestBeamSizeDefaultsWhenBeamSearchEnabled(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			if got := beamSize(tt.options); got != tt.want {
 				t.Fatalf("beamSize() = %d, want %d", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestWhisperLangIDUsesSafeCString(t *testing.T) {
+	if got := whisperLangID("ru"); got < 0 {
+		t.Fatalf("whisperLangID(%q) = %d, want valid language id", "ru", got)
+	}
+	if got := whisperLangID("not-a-language"); got >= 0 {
+		t.Fatalf("whisperLangID(%q) = %d, want invalid language id", "not-a-language", got)
+	}
+}
+
+func TestApplyOptionsReturnsPromptCleanup(t *testing.T) {
+	var params whisper.Params
+
+	cleanup, err := applyOptions(&params, TranscriptionOptions{
+		Language:      "en",
+		InitialPrompt: " keep this prompt alive ",
+	})
+	if err != nil {
+		t.Fatalf("applyOptions() error = %v", err)
+	}
+	if cleanup == nil {
+		t.Fatal("applyOptions() cleanup = nil, want cleanup for initial prompt")
+	}
+	if got := params.String(); !strings.Contains(got, "initial_prompt=keep this prompt alive") {
+		t.Fatalf("params.String() = %q, want initial prompt", got)
+	}
+
+	cleanup()
+	if got := params.String(); strings.Contains(got, "keep this prompt alive") {
+		t.Fatalf("params.String() after cleanup = %q, want prompt cleared", got)
+	}
+	cleanup()
+}
+
+func TestWhisperEngineModelCacheRequiresSameIDAndTrimmedPath(t *testing.T) {
+	engine := &WhisperEngine{
+		modelID:   "base",
+		modelPath: "/models/base.bin",
+		model:     (*whisper.Context)(unsafe.Pointer(uintptr(1))),
+	}
+
+	tests := []struct {
+		name  string
+		model domain.ModelInfo
+		want  bool
+	}{
+		{name: "same id and path", model: domain.ModelInfo{ID: "base", Path: " /models/base.bin "}, want: true},
+		{name: "different id", model: domain.ModelInfo{ID: "small", Path: "/models/base.bin"}, want: false},
+		{name: "different path", model: domain.ModelInfo{ID: "base", Path: "/models/other.bin"}, want: false},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := engine.hasLoadedModel(tt.model); got != tt.want {
+				t.Fatalf("hasLoadedModel() = %v, want %v", got, tt.want)
 			}
 		})
 	}

@@ -15,9 +15,10 @@ import (
 )
 
 type WhisperEngine struct {
-	mu      sync.Mutex
-	modelID string
-	model   *whisper.Context
+	mu        sync.Mutex
+	modelID   string
+	modelPath string
+	model     *whisper.Context
 }
 
 var whisperFullMu sync.Mutex
@@ -43,13 +44,14 @@ func (engine *WhisperEngine) LoadModel(ctx context.Context, model domain.ModelIn
 	engine.mu.Lock()
 	defer engine.mu.Unlock()
 
-	if engine.model != nil && engine.modelID == model.ID {
+	modelPath := strings.TrimSpace(model.Path)
+	if engine.hasLoadedModel(model) {
 		return nil
 	}
 
-	loaded := whisper.Whisper_init(model.Path)
+	loaded := whisper.Whisper_init(modelPath)
 	if loaded == nil {
-		return fmt.Errorf("load whisper model %q: unable to load model", model.Path)
+		return fmt.Errorf("load whisper model %q: unable to load model", modelPath)
 	}
 
 	if engine.model != nil {
@@ -58,6 +60,7 @@ func (engine *WhisperEngine) LoadModel(ctx context.Context, model domain.ModelIn
 
 	engine.model = loaded
 	engine.modelID = model.ID
+	engine.modelPath = modelPath
 	return nil
 }
 
@@ -78,8 +81,12 @@ func (engine *WhisperEngine) Transcribe(ctx context.Context, input audio.PCMInpu
 
 	params := engine.model.Whisper_full_default_params(samplingStrategy(options))
 	applyDefaultParams(&params)
-	if err := applyOptions(engine.model, &params, options); err != nil {
+	cleanup, err := applyOptions(&params, options)
+	if err != nil {
 		return nil, err
+	}
+	if cleanup != nil {
+		defer cleanup()
 	}
 
 	emitProgress(progress, 0, "starting transcription")
@@ -88,7 +95,7 @@ func (engine *WhisperEngine) Transcribe(ctx context.Context, input audio.PCMInpu
 
 	// The public Go binding currently exposes encoder-begin and progress callbacks only.
 	// Map ctx.Err() after Whisper_full returns so caller-visible cancellation stays explicit.
-	err := engine.model.Whisper_full(
+	err = engine.model.Whisper_full(
 		params,
 		input.Samples,
 		func() bool {
@@ -123,7 +130,14 @@ func (engine *WhisperEngine) Close() error {
 	engine.model.Whisper_free()
 	engine.model = nil
 	engine.modelID = ""
+	engine.modelPath = ""
 	return nil
+}
+
+func (engine *WhisperEngine) hasLoadedModel(model domain.ModelInfo) bool {
+	return engine.model != nil &&
+		engine.modelID == model.ID &&
+		engine.modelPath == strings.TrimSpace(model.Path)
 }
 
 func validatePCMInput(input audio.PCMInput) error {
@@ -146,34 +160,35 @@ func applyDefaultParams(params *whisper.Params) {
 	params.SetNoContext(true)
 }
 
-func applyOptions(model *whisper.Context, params *whisper.Params, options TranscriptionOptions) error {
+func applyOptions(params *whisper.Params, options TranscriptionOptions) (func(), error) {
 	language := normalizeLanguage(options.Language)
 	if language == "auto" {
 		if err := params.SetLanguage(-1); err != nil {
-			return fmt.Errorf("set whisper language %q: %w", language, err)
+			return nil, fmt.Errorf("set whisper language %q: %w", language, err)
 		}
 	} else {
-		languageID := model.Whisper_lang_id(language)
+		languageID := whisperLangID(language)
 		if languageID < 0 {
-			return fmt.Errorf("unsupported whisper language %q", language)
+			return nil, fmt.Errorf("unsupported whisper language %q", language)
 		}
 		if err := params.SetLanguage(languageID); err != nil {
-			return fmt.Errorf("set whisper language %q: %w", language, err)
+			return nil, fmt.Errorf("set whisper language %q: %w", language, err)
 		}
 	}
 
 	params.SetTranslate(options.TranslateToEnglish)
 	params.SetThreads(runtime.NumCPU())
 
+	var cleanup func()
 	if prompt := strings.TrimSpace(options.InitialPrompt); prompt != "" {
-		params.SetInitialPrompt(prompt)
+		cleanup = setInitialPrompt(params, prompt)
 	}
 
 	if size := beamSize(options); size > 0 {
 		params.SetBeamSize(size)
 	}
 
-	return nil
+	return cleanup, nil
 }
 
 func samplingStrategy(options TranscriptionOptions) whisper.SamplingStrategy {
