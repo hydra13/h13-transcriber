@@ -21,11 +21,17 @@ func (engine *FakeEngine) ID() string {
 	return "fake"
 }
 
-func (engine *FakeEngine) LoadModel(context.Context, domain.ModelInfo) error {
-	return nil
+func (engine *FakeEngine) LoadModel(ctx context.Context, _ domain.ModelInfo) error {
+	return ctx.Err()
 }
 
-func (engine *FakeEngine) Transcribe(context.Context, audio.PCMInput, TranscriptionOptions, func(domain.ProgressEvent)) ([]domain.TranscriptSegment, error) {
+func (engine *FakeEngine) Transcribe(ctx context.Context, _ audio.PCMInput, _ TranscriptionOptions, progress func(domain.ProgressEvent)) ([]domain.TranscriptSegment, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+
+	emitProgress(progress, 1, "transcription complete")
+
 	return append([]domain.TranscriptSegment(nil), engine.segments...), nil
 }
 
