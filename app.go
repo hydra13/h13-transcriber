@@ -490,8 +490,9 @@ func (a *App) waitForJobs(timeout time.Duration) bool {
 func defaultMarkdownFilename(transcript domain.TranscriptSession) string {
 	name := strings.TrimSpace(transcript.SourceName)
 	if name == "" {
-		name = strings.TrimSpace(filepath.Base(transcript.SourcePath))
+		name = strings.TrimSpace(transcript.SourcePath)
 	}
+	name = strings.TrimSpace(filepath.Base(name))
 	stem := strings.TrimSuffix(name, filepath.Ext(name))
 	if strings.TrimSpace(stem) == "" {
 		stem = "transcript"

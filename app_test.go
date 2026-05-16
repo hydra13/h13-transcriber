@@ -216,6 +216,16 @@ func TestAppExportMarkdownReturnsDialogErrorWithoutWritingFile(t *testing.T) {
 	}
 }
 
+func TestDefaultMarkdownFilenameUsesBaseNameFromSourceName(t *testing.T) {
+	transcript := testTranscriptSession()
+	transcript.SourceName = "../nested/interview.wav"
+	transcript.SourcePath = "/fallback/ignored.mp3"
+
+	if got := defaultMarkdownFilename(transcript); got != "interview.md" {
+		t.Fatalf("defaultMarkdownFilename() = %q, want interview.md", got)
+	}
+}
+
 func testTranscriptSession() domain.TranscriptSession {
 	return domain.TranscriptSession{
 		ID:         "session-1",
