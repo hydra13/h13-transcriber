@@ -80,6 +80,23 @@ func TestRenderMarkdownEndsWithSingleTrailingNewline(t *testing.T) {
 	}
 }
 
+func TestRenderMarkdownFallsBackToOriginalSegments(t *testing.T) {
+	session := TranscriptSession{
+		SourceName: "original.wav",
+		ModelName:  "Model",
+		EngineID:   "whisper.cpp",
+		Original: []TranscriptSegment{
+			{ID: "original", StartMS: 1000, EndMS: 3000, Text: "Original text."},
+		},
+	}
+
+	got := RenderMarkdown(session, time.Date(2026, 5, 16, 10, 30, 0, 0, time.UTC))
+
+	if !strings.Contains(got, "[00:00:01 - 00:00:03] Original text.") {
+		t.Fatalf("markdown does not contain original fallback segment:\n%s", got)
+	}
+}
+
 func TestFormatTimestamp(t *testing.T) {
 	tests := map[int64]string{
 		-1000:   "00:00:00",
