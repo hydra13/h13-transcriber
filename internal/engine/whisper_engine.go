@@ -53,6 +53,10 @@ func (engine *WhisperEngine) LoadModel(ctx context.Context, model domain.ModelIn
 	if loaded == nil {
 		return fmt.Errorf("load whisper model %q: unable to load model", modelPath)
 	}
+	if err := ctx.Err(); err != nil {
+		loaded.Whisper_free()
+		return err
+	}
 
 	if engine.model != nil {
 		engine.model.Whisper_free()
@@ -88,13 +92,13 @@ func (engine *WhisperEngine) Transcribe(ctx context.Context, input audio.PCMInpu
 	if cleanup != nil {
 		defer cleanup()
 	}
+	abortCleanup := setAbortCallback(&params, ctx)
+	defer abortCleanup()
 
 	emitProgress(progress, 0, "starting transcription")
 	whisperFullMu.Lock()
 	defer whisperFullMu.Unlock()
 
-	// The public Go binding currently exposes encoder-begin and progress callbacks only.
-	// Map ctx.Err() after Whisper_full returns so caller-visible cancellation stays explicit.
 	err = engine.model.Whisper_full(
 		params,
 		input.Samples,
@@ -135,9 +139,11 @@ func (engine *WhisperEngine) Close() error {
 }
 
 func (engine *WhisperEngine) hasLoadedModel(model domain.ModelInfo) bool {
-	return engine.model != nil &&
-		engine.modelID == model.ID &&
-		engine.modelPath == strings.TrimSpace(model.Path)
+	return engine.model != nil && modelCacheMatches(engine.modelID, engine.modelPath, model)
+}
+
+func modelCacheMatches(loadedID, loadedPath string, model domain.ModelInfo) bool {
+	return loadedID == model.ID && loadedPath == strings.TrimSpace(model.Path)
 }
 
 func validatePCMInput(input audio.PCMInput) error {

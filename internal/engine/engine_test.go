@@ -6,7 +6,6 @@ import (
 	"reflect"
 	"strings"
 	"testing"
-	"unsafe"
 
 	"H13Transcriber/internal/audio"
 	"H13Transcriber/internal/domain"
@@ -210,13 +209,28 @@ func TestApplyOptionsReturnsPromptCleanup(t *testing.T) {
 	cleanup()
 }
 
-func TestWhisperEngineModelCacheRequiresSameIDAndTrimmedPath(t *testing.T) {
-	engine := &WhisperEngine{
-		modelID:   "base",
-		modelPath: "/models/base.bin",
-		model:     (*whisper.Context)(unsafe.Pointer(uintptr(1))),
+func TestAbortCallbackReflectsContextCancellation(t *testing.T) {
+	var params whisper.Params
+	ctx, cancel := context.WithCancel(context.Background())
+	cleanup := setAbortCallback(&params, ctx)
+
+	if abortCallbackShouldAbort(&params) {
+		t.Fatal("abort callback should not abort before context cancellation")
 	}
 
+	cancel()
+	if !abortCallbackShouldAbort(&params) {
+		t.Fatal("abort callback should abort after context cancellation")
+	}
+
+	cleanup()
+	if abortCallbackShouldAbort(&params) {
+		t.Fatal("abort callback should not abort after cleanup")
+	}
+	cleanup()
+}
+
+func TestWhisperEngineModelCacheRequiresSameIDAndTrimmedPath(t *testing.T) {
 	tests := []struct {
 		name  string
 		model domain.ModelInfo
@@ -229,8 +243,8 @@ func TestWhisperEngineModelCacheRequiresSameIDAndTrimmedPath(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			if got := engine.hasLoadedModel(tt.model); got != tt.want {
-				t.Fatalf("hasLoadedModel() = %v, want %v", got, tt.want)
+			if got := modelCacheMatches("base", "/models/base.bin", tt.model); got != tt.want {
+				t.Fatalf("modelCacheMatches() = %v, want %v", got, tt.want)
 			}
 		})
 	}
