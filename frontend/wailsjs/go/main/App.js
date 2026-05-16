@@ -6,6 +6,10 @@ export function CancelModelDownload(arg1) {
   return window['go']['main']['App']['CancelModelDownload'](arg1);
 }
 
+export function CancelTranscription(arg1) {
+  return window['go']['main']['App']['CancelTranscription'](arg1);
+}
+
 export function DownloadModel(arg1) {
   return window['go']['main']['App']['DownloadModel'](arg1);
 }

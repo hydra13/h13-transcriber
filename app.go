@@ -2,12 +2,15 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/wailsapp/wails/v2/pkg/runtime"
 
 	"H13Transcriber/internal/audio"
@@ -21,14 +24,19 @@ import (
 )
 
 type App struct {
-	ctx          context.Context
-	initialPath  string
-	modelManager *models.Manager
-	service      *transcription.Service
+	ctx             context.Context
+	initialPath     string
+	modelManager    *models.Manager
+	service         *transcription.Service
+	transcriptionMu sync.Mutex
+	transcription   map[string]context.CancelFunc
 }
 
 func NewApp(initialPath string) *App {
-	return &App{initialPath: initialPath}
+	return &App{
+		initialPath:   initialPath,
+		transcription: make(map[string]context.CancelFunc),
+	}
 }
 
 func (a *App) startup(ctx context.Context) {
@@ -46,6 +54,16 @@ func (a *App) startup(ctx context.Context) {
 		engine.NewWhisperEngine(),
 		session.NewStore(dirs.Sessions),
 	)
+}
+
+func (a *App) shutdown(ctx context.Context) {
+	a.cancelAllTranscriptions()
+	if a.modelManager != nil {
+		a.modelManager.CancelAll()
+	}
+	if a.service != nil {
+		_ = a.service.Close()
+	}
 }
 
 func (a *App) GetInitialInput() (*domain.AudioSource, error) {
@@ -66,10 +84,14 @@ func (a *App) OpenAudioFile(path string) (*domain.AudioSource, error) {
 	if !isSupportedAudio(path) {
 		return nil, fmt.Errorf("unsupported audio extension %q", filepath.Ext(path))
 	}
+	absPath, err := filepath.Abs(path)
+	if err != nil {
+		return nil, err
+	}
 
 	return &domain.AudioSource{
-		Path: path,
-		Name: filepath.Base(path),
+		Path: absPath,
+		Name: filepath.Base(absPath),
 		Size: info.Size(),
 	}, nil
 }
@@ -114,6 +136,12 @@ func (a *App) DownloadModel(modelID string) error {
 			runtime.EventsEmit(a.ctx, "model-download-progress", event)
 		})
 		if err != nil {
+			if errors.Is(err, context.Canceled) {
+				runtime.EventsEmit(a.ctx, "model-download-canceled", map[string]string{
+					"modelId": modelID,
+				})
+				return
+			}
 			runtime.EventsEmit(a.ctx, "model-download-error", map[string]string{
 				"modelId": modelID,
 				"error":   err.Error(),
@@ -130,6 +158,13 @@ func (a *App) CancelModelDownload(modelID string) {
 	a.modelManager.Cancel(modelID)
 }
 
+func (a *App) CancelTranscription(jobID string) {
+	if strings.TrimSpace(jobID) == "" {
+		return
+	}
+	a.cancelTranscription(jobID)
+}
+
 func (a *App) Transcribe(source domain.AudioSource, model domain.ModelInfo) (domain.TranscriptSession, error) {
 	if a.ctx == nil {
 		return domain.TranscriptSession{}, fmt.Errorf("app is not started")
@@ -138,11 +173,16 @@ func (a *App) Transcribe(source domain.AudioSource, model domain.ModelInfo) (dom
 		return domain.TranscriptSession{}, fmt.Errorf("transcription service is not initialized")
 	}
 
+	jobID := uuid.NewString()
+	jobCtx, cleanup := a.registerTranscriptionCancel(a.ctx, jobID)
+	defer cleanup()
+
 	started := time.Now()
-	transcript, err := a.service.Transcribe(a.ctx, transcription.Request{
+	transcript, err := a.service.Transcribe(jobCtx, transcription.Request{
 		Source: source,
 		Model:  model,
 	}, func(event domain.ProgressEvent) {
+		event.JobID = jobID
 		runtime.EventsEmit(a.ctx, "transcription-progress", event)
 	})
 	if err != nil {
@@ -150,11 +190,55 @@ func (a *App) Transcribe(source domain.AudioSource, model domain.ModelInfo) (dom
 	}
 
 	runtime.EventsEmit(a.ctx, "transcription-progress", domain.ProgressEvent{
+		JobID:    jobID,
 		Kind:     "transcription",
 		Progress: 1,
 		Message:  time.Since(started).String(),
 	})
 	return transcript, nil
+}
+
+func (a *App) registerTranscriptionCancel(ctx context.Context, jobID string) (context.Context, func()) {
+	jobCtx, cancel := context.WithCancel(ctx)
+
+	a.transcriptionMu.Lock()
+	if a.transcription == nil {
+		a.transcription = make(map[string]context.CancelFunc)
+	}
+	a.transcription[jobID] = cancel
+	a.transcriptionMu.Unlock()
+
+	return jobCtx, func() {
+		a.transcriptionMu.Lock()
+		delete(a.transcription, jobID)
+		a.transcriptionMu.Unlock()
+		cancel()
+	}
+}
+
+func (a *App) cancelTranscription(jobID string) bool {
+	a.transcriptionMu.Lock()
+	cancel := a.transcription[jobID]
+	a.transcriptionMu.Unlock()
+
+	if cancel == nil {
+		return false
+	}
+	cancel()
+	return true
+}
+
+func (a *App) cancelAllTranscriptions() {
+	a.transcriptionMu.Lock()
+	cancels := make([]context.CancelFunc, 0, len(a.transcription))
+	for _, cancel := range a.transcription {
+		cancels = append(cancels, cancel)
+	}
+	a.transcriptionMu.Unlock()
+
+	for _, cancel := range cancels {
+		cancel()
+	}
 }
 
 func isSupportedAudio(path string) bool {

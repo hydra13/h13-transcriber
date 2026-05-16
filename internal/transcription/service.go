@@ -76,3 +76,10 @@ func (service *Service) Transcribe(ctx context.Context, request Request, progres
 	}
 	return session, nil
 }
+
+func (service *Service) Close() error {
+	service.engineMu.Lock()
+	defer service.engineMu.Unlock()
+
+	return service.engine.Close()
+}

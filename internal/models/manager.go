@@ -145,6 +145,19 @@ func (m *Manager) Cancel(modelID string) {
 	}
 }
 
+func (m *Manager) CancelAll() {
+	m.mu.Lock()
+	cancels := make([]context.CancelFunc, 0, len(m.cancel))
+	for _, cancel := range m.cancel {
+		cancels = append(cancels, cancel)
+	}
+	m.mu.Unlock()
+
+	for _, cancel := range cancels {
+		cancel()
+	}
+}
+
 func (m *Manager) find(modelID string) (domain.ModelInfo, bool) {
 	for _, model := range m.catalog {
 		if model.ID == modelID {

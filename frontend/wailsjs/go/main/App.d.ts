@@ -4,6 +4,8 @@ import {domain} from '../models';
 
 export function CancelModelDownload(arg1:string):Promise<void>;
 
+export function CancelTranscription(arg1:string):Promise<void>;
+
 export function DownloadModel(arg1:string):Promise<void>;
 
 export function GetInitialInput():Promise<domain.AudioSource>;

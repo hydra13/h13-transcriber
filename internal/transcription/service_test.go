@@ -41,9 +41,11 @@ func (decoder fixedDecoder) Decode(path string) (audio.PCMInput, error) {
 type recordingEngine struct {
 	loadErr         error
 	transcribeErr   error
+	closeErr        error
 	segments        []domain.TranscriptSegment
 	loadCalls       int
 	transcribeCalls int
+	closeCalls      int
 	model           domain.ModelInfo
 	input           audio.PCMInput
 	options         engine.TranscriptionOptions
@@ -73,7 +75,8 @@ func (recorder *recordingEngine) Transcribe(ctx context.Context, input audio.PCM
 }
 
 func (recorder *recordingEngine) Close() error {
-	return nil
+	recorder.closeCalls++
+	return recorder.closeErr
 }
 
 type interleavingEngine struct {
@@ -390,6 +393,20 @@ func TestServiceTranscribeForwardsModelInputAndOptions(t *testing.T) {
 	}
 	if !reflect.DeepEqual(recorder.options, request.Options) {
 		t.Fatalf("Transcribe() options = %#v, want %#v", recorder.options, request.Options)
+	}
+}
+
+func TestServiceCloseClosesEngine(t *testing.T) {
+	wantErr := errors.New("close failed")
+	recorder := &recordingEngine{closeErr: wantErr}
+	service := NewService(&fakeDecoder{}, recorder, session.NewStore(t.TempDir()))
+
+	err := service.Close()
+	if !errors.Is(err, wantErr) {
+		t.Fatalf("Close() error = %v, want %v", err, wantErr)
+	}
+	if recorder.closeCalls != 1 {
+		t.Fatalf("Close() calls = %d, want 1", recorder.closeCalls)
 	}
 }
 
