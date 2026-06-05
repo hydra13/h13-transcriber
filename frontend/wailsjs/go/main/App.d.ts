@@ -21,4 +21,4 @@ export function PickAudioFile():Promise<domain.AudioSource>;
 
 export function SaveTranscript(arg1:domain.TranscriptSession):Promise<void>;
 
-export function Transcribe(arg1:domain.AudioSource,arg2:domain.ModelInfo):Promise<main.TranscriptionJob>;
+export function Transcribe(arg1:domain.AudioSource,arg2:domain.ModelInfo,arg3:main.TranscribeOptions):Promise<main.TranscriptionJob>;

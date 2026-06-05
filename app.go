@@ -59,6 +59,10 @@ type TranscriptionJob struct {
 	ID string `json:"id"`
 }
 
+type TranscribeOptions struct {
+	Language string `json:"language"`
+}
+
 type TranscriptionStartedEvent struct {
 	JobID  string             `json:"jobId"`
 	Source domain.AudioSource `json:"source"`
@@ -281,7 +285,7 @@ func (a *App) CancelTranscription(jobID string) {
 	a.cancelTranscription(jobID)
 }
 
-func (a *App) Transcribe(source domain.AudioSource, model domain.ModelInfo) (TranscriptionJob, error) {
+func (a *App) Transcribe(source domain.AudioSource, model domain.ModelInfo, options TranscribeOptions) (TranscriptionJob, error) {
 	if a.ctx == nil {
 		return TranscriptionJob{}, fmt.Errorf("app is not started")
 	}
@@ -309,6 +313,9 @@ func (a *App) Transcribe(source domain.AudioSource, model domain.ModelInfo) (Tra
 		transcript, err := a.service.Transcribe(jobCtx, transcription.Request{
 			Source: source,
 			Model:  model,
+			Options: engine.TranscriptionOptions{
+				Language: strings.TrimSpace(options.Language),
+			},
 		}, func(event domain.ProgressEvent) {
 			event.JobID = jobID
 			a.emit("transcription-progress", event)

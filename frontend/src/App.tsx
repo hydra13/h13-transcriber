@@ -17,6 +17,7 @@ import { ImportPanel } from './components/ImportPanel'
 import { ModelPanel } from './components/ModelPanel'
 import { Toolbar } from './components/Toolbar'
 import { TranscriptEditor } from './components/TranscriptEditor'
+import { TranscriptionOptionsPanel, type TranscriptionLanguageMode } from './components/TranscriptionOptionsPanel'
 import { Progress } from './components/ui/progress'
 import { formatTimestamp } from './lib/format'
 import { onWailsEvent } from './lib/events'
@@ -46,6 +47,8 @@ function App() {
   const [modelProgress, setModelProgress] = useState<ProgressEvent | null>(null)
   const [transcriptionProgress, setTranscriptionProgress] = useState<ProgressEvent | null>(null)
   const [currentJobId, setCurrentJobId] = useState<string | null>(null)
+  const [languageMode, setLanguageMode] = useState<TranscriptionLanguageMode>('auto')
+  const [customLanguage, setCustomLanguage] = useState('')
   const [busy, setBusy] = useState(false)
   const [exporting, setExporting] = useState(false)
   const [status, setStatus] = useState('Ready')
@@ -159,6 +162,13 @@ function App() {
 
   const canTranscribe = useMemo(() => Boolean(source && selectedModel?.downloaded), [source, selectedModel])
   const canExport = useMemo(() => Boolean(session && segments.length > 0), [segments.length, session])
+  const selectedLanguage = useMemo(() => {
+    if (languageMode !== 'custom') {
+      return languageMode
+    }
+
+    return customLanguage.trim() || 'auto'
+  }, [customLanguage, languageMode])
 
   async function handlePick() {
     try {
@@ -223,7 +233,7 @@ function App() {
     setTranscriptionProgress({ jobId: '', kind: 'transcription', progress: 0, message: 'Starting transcription' })
     setStatus('Starting transcription')
     try {
-      const job = await Transcribe(source, selectedModel)
+      const job = await Transcribe(source, selectedModel, { language: selectedLanguage })
       currentJobRef.current = job.id
       setCurrentJobId(job.id)
       isStartingTranscriptionRef.current = false
@@ -292,6 +302,13 @@ function App() {
       <div className="mx-auto grid max-w-7xl grid-cols-[minmax(0,1fr)] gap-4 p-4 lg:grid-cols-[360px_minmax(0,1fr)]">
         <aside className="grid min-w-0 content-start gap-4">
           <ImportPanel source={source} disabled={busy} onPick={handlePick} onDropPath={handleDropPath} />
+          <TranscriptionOptionsPanel
+            languageMode={languageMode}
+            customLanguage={customLanguage}
+            disabled={busy}
+            onLanguageModeChange={setLanguageMode}
+            onCustomLanguageChange={setCustomLanguage}
+          />
           <ModelPanel
             models={models}
             selected={selectedModel}

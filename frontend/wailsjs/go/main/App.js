@@ -38,6 +38,6 @@ export function SaveTranscript(arg1) {
   return window['go']['main']['App']['SaveTranscript'](arg1);
 }
 
-export function Transcribe(arg1, arg2) {
-  return window['go']['main']['App']['Transcribe'](arg1, arg2);
+export function Transcribe(arg1, arg2, arg3) {
+  return window['go']['main']['App']['Transcribe'](arg1, arg2, arg3);
 }

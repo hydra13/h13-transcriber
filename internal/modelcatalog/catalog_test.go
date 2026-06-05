@@ -1,11 +1,14 @@
 package modelcatalog
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 func TestDefaultWhisperModelsExposeTurboQuantizationProfiles(t *testing.T) {
 	models := DefaultWhisperModels()
-	if len(models) != 3 {
-		t.Fatalf("DefaultWhisperModels() returned %d models, want 3", len(models))
+	if len(models) != 4 {
+		t.Fatalf("DefaultWhisperModels() returned %d models, want 4", len(models))
 	}
 
 	want := []struct {
@@ -28,6 +31,11 @@ func TestDefaultWhisperModelsExposeTurboQuantizationProfiles(t *testing.T) {
 			name:     "Whisper Large v3 Turbo",
 			fileName: "ggml-large-v3-turbo.bin",
 		},
+		{
+			id:       "distil-whisper-large-v3.5",
+			name:     "Distil-Whisper Large v3.5",
+			fileName: "ggml-distil-large-v3.5.bin",
+		},
 	}
 
 	for i, model := range models {
@@ -46,6 +54,38 @@ func TestDefaultWhisperModelsExposeTurboQuantizationProfiles(t *testing.T) {
 		if model.SizeBytes <= 0 {
 			t.Fatalf("model[%d].SizeBytes = %d, want positive", i, model.SizeBytes)
 		}
+	}
+}
+
+func TestDefaultWhisperModelsExposeDistilLargeV35GGML(t *testing.T) {
+	var found bool
+	for _, model := range DefaultWhisperModels() {
+		if model.ID != "distil-whisper-large-v3.5" {
+			continue
+		}
+		found = true
+		if model.Name != "Distil-Whisper Large v3.5" {
+			t.Fatalf("Name = %q, want Distil-Whisper Large v3.5", model.Name)
+		}
+		if model.FileName != "ggml-distil-large-v3.5.bin" {
+			t.Fatalf("FileName = %q, want ggml-distil-large-v3.5.bin", model.FileName)
+		}
+		const wantURL = "https://huggingface.co/distil-whisper/distil-large-v3.5-ggml/resolve/main/ggml-model.bin?download=true"
+		if model.URL != wantURL {
+			t.Fatalf("URL = %q, want %q", model.URL, wantURL)
+		}
+		if model.SizeBytes != 1519521155 {
+			t.Fatalf("SizeBytes = %d, want 1519521155", model.SizeBytes)
+		}
+		description := strings.ToLower(model.Description)
+		for _, disallowed := range []string{"english only", "только англий"} {
+			if strings.Contains(description, disallowed) {
+				t.Fatalf("Description should not restrict the model to English: %q", model.Description)
+			}
+		}
+	}
+	if !found {
+		t.Fatal("model distil-whisper-large-v3.5 not found")
 	}
 }
 

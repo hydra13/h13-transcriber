@@ -57,6 +57,8 @@ const downloadedModel: ModelInfo = {
   path: '/models/tiny.bin',
 }
 
+const autoTranscribeOptions = { language: 'auto' }
+
 const missingModel: ModelInfo = {
   ...downloadedModel,
   id: 'base',
@@ -132,7 +134,7 @@ describe('App workflow', () => {
     await waitFor(() => expect(transcribe).toBeEnabled())
     fireEvent.click(transcribe)
 
-    await waitFor(() => expect(mocks.Transcribe).toHaveBeenCalledWith(source, downloadedModel))
+    await waitFor(() => expect(mocks.Transcribe).toHaveBeenCalledWith(source, downloadedModel, autoTranscribeOptions))
     mocks.eventHandlers.get('transcription-complete')?.({
       jobId: 'job-1',
       session: completedSession,
@@ -142,13 +144,36 @@ describe('App workflow', () => {
     expect(screen.getByRole('button', { name: /transcribe/i })).toBeEnabled()
   })
 
+  it('passes the selected language option to transcription', async () => {
+    await renderApp()
+
+    fireEvent.change(await screen.findByLabelText(/language/i), { target: { value: 'ru' } })
+    const transcribe = await screen.findByRole('button', { name: /transcribe/i })
+    await waitFor(() => expect(transcribe).toBeEnabled())
+    fireEvent.click(transcribe)
+
+    await waitFor(() => expect(mocks.Transcribe).toHaveBeenCalledWith(source, downloadedModel, { language: 'ru' }))
+  })
+
+  it('passes a custom language code to transcription', async () => {
+    await renderApp()
+
+    fireEvent.change(await screen.findByLabelText(/language/i), { target: { value: 'custom' } })
+    fireEvent.change(screen.getByRole('textbox', { name: /custom language/i }), { target: { value: 'de' } })
+    const transcribe = await screen.findByRole('button', { name: /transcribe/i })
+    await waitFor(() => expect(transcribe).toBeEnabled())
+    fireEvent.click(transcribe)
+
+    await waitFor(() => expect(mocks.Transcribe).toHaveBeenCalledWith(source, downloadedModel, { language: 'de' }))
+  })
+
   it('exports the edited transcript through the backend and reports the target path', async () => {
     await renderApp()
 
     const transcribe = await screen.findByRole('button', { name: /transcribe/i })
     await waitFor(() => expect(transcribe).toBeEnabled())
     fireEvent.click(transcribe)
-    await waitFor(() => expect(mocks.Transcribe).toHaveBeenCalledWith(source, downloadedModel))
+    await waitFor(() => expect(mocks.Transcribe).toHaveBeenCalledWith(source, downloadedModel, autoTranscribeOptions))
     mocks.eventHandlers.get('transcription-complete')?.({
       jobId: 'job-1',
       session: completedSession,
@@ -176,7 +201,7 @@ describe('App workflow', () => {
     const transcribe = await screen.findByRole('button', { name: /transcribe/i })
     await waitFor(() => expect(transcribe).toBeEnabled())
     fireEvent.click(transcribe)
-    await waitFor(() => expect(mocks.Transcribe).toHaveBeenCalledWith(source, downloadedModel))
+    await waitFor(() => expect(mocks.Transcribe).toHaveBeenCalledWith(source, downloadedModel, autoTranscribeOptions))
     mocks.eventHandlers.get('transcription-complete')?.({
       jobId: 'job-1',
       session: completedSession,
@@ -198,7 +223,7 @@ describe('App workflow', () => {
     const transcribe = await screen.findByRole('button', { name: /transcribe/i })
     await waitFor(() => expect(transcribe).toBeEnabled())
     fireEvent.click(transcribe)
-    await waitFor(() => expect(mocks.Transcribe).toHaveBeenCalledWith(source, downloadedModel))
+    await waitFor(() => expect(mocks.Transcribe).toHaveBeenCalledWith(source, downloadedModel, autoTranscribeOptions))
 
     mocks.eventHandlers.get('transcription-complete')?.({
       jobId: 'job-1',

@@ -311,6 +311,52 @@ func (service *blockingTranscriptionService) Close(context.Context) error {
 	return nil
 }
 
+type recordingTranscriptionService struct {
+	requests chan transcription.Request
+}
+
+func newRecordingTranscriptionService() *recordingTranscriptionService {
+	return &recordingTranscriptionService{requests: make(chan transcription.Request, 1)}
+}
+
+func (service *recordingTranscriptionService) Transcribe(_ context.Context, request transcription.Request, _ func(domain.ProgressEvent)) (domain.TranscriptSession, error) {
+	service.requests <- request
+	return domain.TranscriptSession{ID: "session-001"}, nil
+}
+
+func (service *recordingTranscriptionService) Close(context.Context) error {
+	return nil
+}
+
+func TestAppTranscribeForwardsLanguageOptionToService(t *testing.T) {
+	service := newRecordingTranscriptionService()
+	app := NewApp("")
+	app.ctx = context.Background()
+	app.service = service
+	app.emitEvent = func(context.Context, string, ...interface{}) {}
+
+	source := domain.AudioSource{Path: "sample.wav", Name: "sample.wav"}
+	model := domain.ModelInfo{ID: "tiny", Name: "Tiny"}
+	if _, err := app.Transcribe(source, model, TranscribeOptions{Language: "ru"}); err != nil {
+		t.Fatal(err)
+	}
+
+	select {
+	case request := <-service.requests:
+		if request.Source != source {
+			t.Fatalf("request.Source = %#v, want %#v", request.Source, source)
+		}
+		if request.Model != model {
+			t.Fatalf("request.Model = %#v, want %#v", request.Model, model)
+		}
+		if request.Options.Language != "ru" {
+			t.Fatalf("request.Options.Language = %q, want ru", request.Options.Language)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("Transcribe() did not call service")
+	}
+}
+
 func TestAppTranscribeReturnsJobImmediatelyAndJobCanBeCanceled(t *testing.T) {
 	service := newBlockingTranscriptionService()
 	app := NewApp("")
@@ -318,7 +364,7 @@ func TestAppTranscribeReturnsJobImmediatelyAndJobCanBeCanceled(t *testing.T) {
 	app.service = service
 	app.emitEvent = func(context.Context, string, ...interface{}) {}
 
-	job, err := app.Transcribe(domain.AudioSource{Path: "sample.wav"}, domain.ModelInfo{ID: "tiny"})
+	job, err := app.Transcribe(domain.AudioSource{Path: "sample.wav"}, domain.ModelInfo{ID: "tiny"}, TranscribeOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -392,7 +438,7 @@ func TestAppShutdownCancelsJobsAndWaitsBeforeClosingService(t *testing.T) {
 	app.service = service
 	app.emitEvent = func(context.Context, string, ...interface{}) {}
 
-	if _, err := app.Transcribe(domain.AudioSource{Path: "sample.wav"}, domain.ModelInfo{ID: "tiny"}); err != nil {
+	if _, err := app.Transcribe(domain.AudioSource{Path: "sample.wav"}, domain.ModelInfo{ID: "tiny"}, TranscribeOptions{}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -446,7 +492,7 @@ func TestAppShutdownDoesNotBlockForeverWhenJobIgnoresCancellationAndServiceClose
 	app.jobWaitTimeout = 20 * time.Millisecond
 	app.serviceCloseTimeout = 20 * time.Millisecond
 
-	if _, err := app.Transcribe(domain.AudioSource{Path: "sample.wav"}, domain.ModelInfo{ID: "tiny"}); err != nil {
+	if _, err := app.Transcribe(domain.AudioSource{Path: "sample.wav"}, domain.ModelInfo{ID: "tiny"}, TranscribeOptions{}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -496,7 +542,7 @@ func TestAppTranscribeReturnsErrorAfterShutdownBeginsAndDoesNotStartJob(t *testi
 
 	app.shutdown(context.Background())
 
-	job, err := app.Transcribe(domain.AudioSource{Path: "sample.wav"}, domain.ModelInfo{ID: "tiny"})
+	job, err := app.Transcribe(domain.AudioSource{Path: "sample.wav"}, domain.ModelInfo{ID: "tiny"}, TranscribeOptions{})
 	if err == nil {
 		t.Fatal("Transcribe() error = nil, want shutdown rejection")
 	}
