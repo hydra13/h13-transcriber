@@ -34,7 +34,16 @@ make build               # production build Wails-приложения
 make dev                 # локальный Wails dev-режим
 ```
 
-Не запускайте `go test ./...` напрямую, если не экспортировали переменные из `Makefile`: raw-команда может не найти `libwhisper` и заголовки whisper.cpp. Для обычной проверки используйте `make test-go` или полный `make test`.
+Команды Wails и Go, которые компилируют backend, должны видеть include/library пути `whisper.cpp`. Обычно используйте `make dev`, `make build`, `make test-go` или полный `make test`: они запускают Wails/Go через `scripts/with-whisper-env.sh`.
+
+Если нужно выполнить raw-команду вручную, запускайте её через wrapper:
+
+```bash
+./scripts/with-whisper-env.sh wails dev
+./scripts/with-whisper-env.sh go test ./...
+```
+
+Для прямого `wails dev` без wrapper можно использовать `direnv`: после `direnv allow` файл `.envrc` будет автоматически экспортировать нужные переменные в каталоге проекта.
 
 ## CLI input
 
