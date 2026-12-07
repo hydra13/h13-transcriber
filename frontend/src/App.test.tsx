@@ -67,7 +67,7 @@ const missingModel: ModelInfo = {
   path: '',
 }
 
-const completedSession: TranscriptSession = {
+const completedSession = {
   id: 'session-1',
   sourcePath: source.path,
   sourceName: source.name,
@@ -85,7 +85,7 @@ const completedSession: TranscriptSession = {
       text: 'Completed transcript.',
     },
   ],
-}
+} satisfies TranscriptSession
 
 async function renderApp() {
   const { default: App } = await import('./App')
@@ -124,7 +124,19 @@ describe('App workflow', () => {
 
     await renderApp()
 
-    expect(await screen.findByText('Error: wails unavailable')).toBeInTheDocument()
+    await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('Could not open the audio file: wails unavailable'))
+  })
+
+  it.each([
+    [0, 2_500_000, '2.5 MB'],
+    [60_000, 1_500, '00:01:00 · 1.5 kB'],
+    [0, 1, '1 byte'],
+    [0, 0, '0 bytes'],
+  ])('shows file metadata for duration %i and size %i', async (durationMs, size, expected) => {
+    mocks.GetInitialInput.mockResolvedValue({ ...source, durationMs, size })
+    await renderApp()
+
+    expect(await screen.findByText(expected)).toBeInTheDocument()
   })
 
   it('selects a downloaded model by default and completes transcription from Wails events', async () => {
@@ -153,6 +165,20 @@ describe('App workflow', () => {
     fireEvent.click(transcribe)
 
     await waitFor(() => expect(mocks.Transcribe).toHaveBeenCalledWith(source, downloadedModel, { language: 'ru' }))
+  })
+
+  it('shows an empty result when the engine returns no transcript segments', async () => {
+    await renderApp()
+    const transcribe = await screen.findByRole('button', { name: /transcribe/i })
+    await waitFor(() => expect(transcribe).toBeEnabled())
+    fireEvent.click(transcribe)
+    mocks.eventHandlers.get('transcription-complete')?.({
+      jobId: 'job-1',
+      session: { ...completedSession, original: null, edited: null },
+    })
+
+    expect(await screen.findByText('No speech detected.')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /export/i })).toBeDisabled()
   })
 
   it('passes a custom language code to transcription', async () => {
@@ -297,6 +323,7 @@ describe('App workflow', () => {
 
     await waitFor(() => expect(mocks.ListModels).toHaveBeenCalledTimes(2))
     expect(await screen.findByRole('button', { name: /selected base/i })).toBeInTheDocument()
+    expect(screen.getByRole('status')).toHaveTextContent('Base downloaded')
   })
 
   it('serializes model downloads in the UI while one download is active', async () => {
@@ -311,7 +338,7 @@ describe('App workflow', () => {
     await renderApp()
     fireEvent.click(await screen.findByRole('button', { name: /download base/i }))
 
-    expect(screen.getByRole('button', { name: /cancel download base/i })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /cancel download of base/i })).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /^download base$/i })).not.toBeInTheDocument()
     expect(screen.getByRole('button', { name: /download small/i })).toBeDisabled()
   })

@@ -35,7 +35,7 @@ func NewManager(dir string, catalog []domain.ModelInfo) *Manager {
 
 func (m *Manager) ListModels() ([]domain.ModelInfo, error) {
 	if err := os.MkdirAll(m.dir, 0o755); err != nil {
-		return nil, fmt.Errorf("create model dir: %w", err)
+		return nil, fmt.Errorf("could not create the models folder: %w", err)
 	}
 
 	result := make([]domain.ModelInfo, 0, len(m.catalog))
@@ -44,7 +44,7 @@ func (m *Manager) ListModels() ([]domain.ModelInfo, error) {
 		if _, err := os.Stat(model.Path); err == nil {
 			model.Downloaded = true
 		} else if !os.IsNotExist(err) {
-			return nil, fmt.Errorf("stat model %q: %w", model.ID, err)
+			return nil, fmt.Errorf("could not check the file for model %q: %w", model.ID, err)
 		}
 		result = append(result, model)
 	}
@@ -55,11 +55,11 @@ func (m *Manager) ListModels() ([]domain.ModelInfo, error) {
 func (m *Manager) Download(ctx context.Context, modelID string, progress func(domain.ProgressEvent)) error {
 	model, ok := m.find(modelID)
 	if !ok {
-		return fmt.Errorf("model %q not found", modelID)
+		return fmt.Errorf("model %q is missing from the catalog", modelID)
 	}
 
 	if err := os.MkdirAll(m.dir, 0o755); err != nil {
-		return fmt.Errorf("create model dir: %w", err)
+		return fmt.Errorf("could not create the models folder: %w", err)
 	}
 
 	downloadCtx, cancel := context.WithCancel(ctx)
@@ -67,7 +67,7 @@ func (m *Manager) Download(ctx context.Context, modelID string, progress func(do
 	if _, exists := m.inFlight[modelID]; exists {
 		m.mu.Unlock()
 		cancel()
-		return fmt.Errorf("model %q download already in progress", modelID)
+		return fmt.Errorf("model %q is already downloading", modelID)
 	}
 	m.inFlight[modelID] = struct{}{}
 	m.cancel[modelID] = cancel
@@ -85,28 +85,28 @@ func (m *Manager) Download(ctx context.Context, modelID string, progress func(do
 		emitProgress(progress, modelID, model.Name, 1)
 		return nil
 	} else if !os.IsNotExist(err) {
-		return fmt.Errorf("stat model %q: %w", modelID, err)
+		return fmt.Errorf("could not check the file for model %q: %w", modelID, err)
 	}
 
 	req, err := http.NewRequestWithContext(downloadCtx, http.MethodGet, model.URL, nil)
 	if err != nil {
-		return fmt.Errorf("create model request: %w", err)
+		return fmt.Errorf("could not start the model download: %w", err)
 	}
 
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
-		return fmt.Errorf("download model %q: %w", modelID, err)
+		return fmt.Errorf("could not download model %q: %w", modelID, err)
 	}
 	defer resp.Body.Close()
 
 	if resp.StatusCode < http.StatusOK || resp.StatusCode >= http.StatusMultipleChoices {
-		return fmt.Errorf("download model %q: unexpected status %s", modelID, resp.Status)
+		return fmt.Errorf("the server returned %s for model %q", resp.Status, modelID)
 	}
 
 	tmpPath := target + ".tmp"
 	file, err := os.Create(tmpPath)
 	if err != nil {
-		return fmt.Errorf("create temp model file: %w", err)
+		return fmt.Errorf("could not create a temporary file for the model: %w", err)
 	}
 
 	cleanup := true
@@ -120,14 +120,14 @@ func (m *Manager) Download(ctx context.Context, modelID string, progress func(do
 		emitProgress(progress, modelID, model.Name, progressValue)
 	}); err != nil {
 		_ = file.Close()
-		return fmt.Errorf("write model file: %w", err)
+		return fmt.Errorf("could not save the model download: %w", err)
 	}
 	if err := file.Close(); err != nil {
-		return fmt.Errorf("close model file: %w", err)
+		return fmt.Errorf("could not close the downloaded model file: %w", err)
 	}
 
 	if err := os.Rename(tmpPath, target); err != nil {
-		return fmt.Errorf("rename model file: %w", err)
+		return fmt.Errorf("could not move the downloaded model into place: %w", err)
 	}
 	cleanup = false
 

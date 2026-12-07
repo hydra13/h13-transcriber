@@ -87,7 +87,7 @@ describe('ModelPanel', () => {
       />,
     )
 
-    expect(screen.getByRole('button', { name: /cancel download base/i })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /cancel download of base/i })).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /^download base$/i })).not.toBeInTheDocument()
   })
 

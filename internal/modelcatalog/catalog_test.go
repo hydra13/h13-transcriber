@@ -3,6 +3,7 @@ package modelcatalog
 import (
 	"strings"
 	"testing"
+	"unicode"
 )
 
 func TestDefaultWhisperModelsExposeTurboQuantizationProfiles(t *testing.T) {
@@ -54,6 +55,10 @@ func TestDefaultWhisperModelsExposeTurboQuantizationProfiles(t *testing.T) {
 		if model.SizeBytes <= 0 {
 			t.Fatalf("model[%d].SizeBytes = %d, want positive", i, model.SizeBytes)
 		}
+		hasCyrillic := strings.ContainsFunc(model.Description, func(r rune) bool { return unicode.Is(unicode.Cyrillic, r) })
+		if strings.TrimSpace(model.Description) == "" || hasCyrillic {
+			t.Fatalf("model[%d] needs an English description, got %q", i, model.Description)
+		}
 	}
 }
 
@@ -78,7 +83,7 @@ func TestDefaultWhisperModelsExposeDistilLargeV35GGML(t *testing.T) {
 			t.Fatalf("SizeBytes = %d, want 1519521155", model.SizeBytes)
 		}
 		description := strings.ToLower(model.Description)
-		for _, disallowed := range []string{"english only", "только англий"} {
+		for _, disallowed := range []string{"english only", "english-only"} {
 			if strings.Contains(description, disallowed) {
 				t.Fatalf("Description should not restrict the model to English: %q", model.Description)
 			}

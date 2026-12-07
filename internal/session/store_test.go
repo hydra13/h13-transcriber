@@ -99,10 +99,10 @@ func TestStoreLoadRejectsTraversalID(t *testing.T) {
 
 	_, err := NewStore(dir).Load("../evil")
 	if err == nil {
-		t.Fatal("Load() error = nil, want invalid session id error")
+		t.Fatal("Load() error = nil, want invalid session ID error")
 	}
-	if !strings.Contains(err.Error(), "invalid session id") {
-		t.Fatalf("Load() error = %q, want invalid session id", err)
+	if !strings.Contains(err.Error(), "invalid session ID") {
+		t.Fatalf("Load() error = %q, want invalid session ID", err)
 	}
 }
 
@@ -112,10 +112,10 @@ func TestStoreSaveRejectsTraversalIDWithoutWritingOutsideDir(t *testing.T) {
 
 	err := NewStore(dir).Save(domain.TranscriptSession{ID: "../evil"})
 	if err == nil {
-		t.Fatal("Save() error = nil, want invalid session id error")
+		t.Fatal("Save() error = nil, want invalid session ID error")
 	}
-	if !strings.Contains(err.Error(), "invalid session id") {
-		t.Fatalf("Save() error = %q, want invalid session id", err)
+	if !strings.Contains(err.Error(), "invalid session ID") {
+		t.Fatalf("Save() error = %q, want invalid session ID", err)
 	}
 	if _, err := os.Stat(filepath.Join(root, "evil.json")); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("outside file Stat() error = %v, want os.ErrNotExist", err)
@@ -129,15 +129,15 @@ func TestStoreRejectsEmptySessionID(t *testing.T) {
 	store := NewStore(t.TempDir())
 
 	if err := store.Save(domain.TranscriptSession{}); err == nil {
-		t.Fatal("Save() error = nil, want invalid session id error")
-	} else if !strings.Contains(err.Error(), "invalid session id") {
-		t.Fatalf("Save() error = %q, want invalid session id", err)
+		t.Fatal("Save() error = nil, want invalid session ID error")
+	} else if !strings.Contains(err.Error(), "invalid session ID") {
+		t.Fatalf("Save() error = %q, want invalid session ID", err)
 	}
 
 	if _, err := store.Load(""); err == nil {
-		t.Fatal("Load() error = nil, want invalid session id error")
-	} else if !strings.Contains(err.Error(), "invalid session id") {
-		t.Fatalf("Load() error = %q, want invalid session id", err)
+		t.Fatal("Load() error = nil, want invalid session ID error")
+	} else if !strings.Contains(err.Error(), "invalid session ID") {
+		t.Fatalf("Load() error = %q, want invalid session ID", err)
 	}
 }
 

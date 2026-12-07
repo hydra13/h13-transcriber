@@ -30,7 +30,7 @@ func (engine *FakeEngine) Transcribe(ctx context.Context, _ audio.PCMInput, _ Tr
 		return nil, err
 	}
 
-	emitProgress(progress, 1, "transcription complete")
+	emitProgress(progress, 1, "Transcription complete")
 
 	return append([]domain.TranscriptSegment(nil), engine.segments...), nil
 }

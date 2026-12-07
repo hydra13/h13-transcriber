@@ -10,7 +10,7 @@ func DefaultWhisperModels() []domain.ModelInfo {
 			FileName:    "ggml-large-v3-turbo-q5_0.bin",
 			URL:         "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-large-v3-turbo-q5_0.bin?download=true",
 			SizeBytes:   547 * 1024 * 1024,
-			Description: "Рекомендуемый старт: меньше места на диске и быстрая локальная транскрипция.",
+			Description: "Recommended for fast transcription and a small download.",
 		},
 		{
 			ID:          "whisper-large-v3-turbo-q8_0",
@@ -18,7 +18,7 @@ func DefaultWhisperModels() []domain.ModelInfo {
 			FileName:    "ggml-large-v3-turbo-q8_0.bin",
 			URL:         "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-large-v3-turbo-q8_0.bin?download=true",
 			SizeBytes:   834 * 1024 * 1024,
-			Description: "Более точный quantized-вариант, если можно потратить больше памяти и времени.",
+			Description: "More accurate than Q5. Uses more memory and takes longer.",
 		},
 		{
 			ID:          "whisper-large-v3-turbo",
@@ -26,7 +26,7 @@ func DefaultWhisperModels() []domain.ModelInfo {
 			FileName:    "ggml-large-v3-turbo.bin",
 			URL:         "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-large-v3-turbo.bin?download=true",
 			SizeBytes:   1536 * 1024 * 1024,
-			Description: "Полный Turbo-профиль без квантизации для максимального качества этого семейства.",
+			Description: "Unquantized Turbo model for the best accuracy in this family.",
 		},
 		{
 			ID:          "distil-whisper-large-v3.5",
@@ -34,7 +34,7 @@ func DefaultWhisperModels() []domain.ModelInfo {
 			FileName:    "ggml-distil-large-v3.5.bin",
 			URL:         "https://huggingface.co/distil-whisper/distil-large-v3.5-ggml/resolve/main/ggml-model.bin?download=true",
 			SizeBytes:   1519521155,
-			Description: "Быстрая GGML-модель Distil-Whisper для локальной транскрипции через whisper.cpp.",
+			Description: "Distilled GGML model for fast local transcription.",
 		},
 	}
 }

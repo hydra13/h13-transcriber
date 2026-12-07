@@ -2,6 +2,7 @@ import type { TranscriptSegment } from '../types'
 
 type Props = {
   segments: TranscriptSegment[]
+  completed?: boolean
   onChange: (segments: TranscriptSegment[]) => void
 }
 
@@ -20,11 +21,11 @@ function toEditedTranscriptSegment(segments: TranscriptSegment[], text: string):
   }
 }
 
-export function TranscriptEditor({ segments, onChange }: Props) {
+export function TranscriptEditor({ segments, completed = false, onChange }: Props) {
   if (segments.length === 0) {
     return (
       <section className="min-w-0 max-w-full rounded-md border border-zinc-200 bg-white p-6 text-sm text-zinc-500">
-        Transcript will appear here.
+        {completed ? 'No speech detected.' : 'Your transcript will appear here.'}
       </section>
     )
   }
@@ -32,11 +33,12 @@ export function TranscriptEditor({ segments, onChange }: Props) {
   return (
     <section
       aria-label="Transcript editor"
-      className="grid min-h-[420px] min-w-0 max-w-full rounded-md border border-zinc-200 bg-white p-3"
+      className="grid min-w-0 max-w-full gap-2"
     >
+      <label htmlFor="transcript-text" className="text-sm font-medium text-zinc-900">Transcript</label>
       <textarea
-        aria-label="Transcript"
-        className="min-h-[396px] w-full resize-y rounded border border-zinc-200 p-3 text-sm leading-6 text-zinc-900 outline-none focus:border-emerald-500 focus:ring-1 focus:ring-emerald-500"
+        id="transcript-text"
+        className="min-h-56 w-full resize-y rounded-md border border-zinc-200 p-3 text-sm leading-6 text-zinc-900 outline-none focus:border-emerald-500 focus:ring-1 focus:ring-emerald-500 lg:min-h-[396px]"
         value={toTranscriptText(segments)}
         onChange={(event) => {
           onChange([toEditedTranscriptSegment(segments, event.target.value)])

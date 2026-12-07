@@ -1,4 +1,4 @@
-import { Activity, AlertCircle } from 'lucide-react'
+import { Activity, CircleCheck, Info } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
 import {
@@ -19,7 +19,7 @@ import { Toolbar } from './components/Toolbar'
 import { TranscriptEditor } from './components/TranscriptEditor'
 import { TranscriptionOptionsPanel, type TranscriptionLanguageMode } from './components/TranscriptionOptionsPanel'
 import { Progress } from './components/ui/progress'
-import { formatTimestamp } from './lib/format'
+import { formatFileSize, formatTimestamp } from './lib/format'
 import { onWailsEvent } from './lib/events'
 import type {
   AudioSource,
@@ -37,6 +37,10 @@ type TranscriptionTerminalEvent =
   | TranscriptionCompleteEvent
   | TranscriptionErrorEvent
   | TranscriptionCanceledEvent
+
+function errorMessage(error: unknown) {
+  return error instanceof Error ? error.message : String(error)
+}
 
 function App() {
   const [source, setSource] = useState<AudioSource | null>(null)
@@ -57,17 +61,21 @@ function App() {
   const pendingTerminalEventsRef = useRef<Map<string, TranscriptionTerminalEvent>>(new Map())
 
   const refreshModels = useCallback(async () => {
-    const next = await ListModels()
-    setModels(next)
-    setSelectedModel((current) => {
-      if (current) {
-        const replacement = next.find((model) => model.id === current.id)
-        if (replacement?.downloaded) {
-          return replacement
+    try {
+      const next = await ListModels()
+      setModels(next)
+      setSelectedModel((current) => {
+        if (current) {
+          const replacement = next.find((model) => model.id === current.id)
+          if (replacement?.downloaded) {
+            return replacement
+          }
         }
-      }
-      return next.find((model) => model.downloaded) ?? null
-    })
+        return next.find((model) => model.downloaded) ?? null
+      })
+    } catch (error) {
+      setStatus(`Could not load the model catalog: ${errorMessage(error)}`)
+    }
   }, [])
 
   const clearCurrentTranscription = useCallback(() => {
@@ -90,7 +98,7 @@ function App() {
       pendingTerminalEventsRef.current.delete(event.jobId)
       if ('session' in event) {
         setSession(event.session)
-        setSegments(event.session.edited)
+        setSegments(event.session.edited ?? [])
         clearCurrentTranscription()
         setStatus('Transcription complete')
         return
@@ -106,7 +114,7 @@ function App() {
   )
 
   useEffect(() => {
-    void refreshModels().catch((error) => setStatus(String(error)))
+    void refreshModels()
     void Promise.resolve()
       .then(() => GetInitialInput())
       .then((initial) => {
@@ -115,28 +123,30 @@ function App() {
           setStatus('Audio loaded')
         }
       })
-      .catch((error) => setStatus(String(error)))
+      .catch((error) => setStatus(`Could not open the audio file: ${errorMessage(error)}`))
   }, [refreshModels])
 
   useEffect(() => {
     const disposers = [
       onWailsEvent<ProgressEvent>('model-download-progress', (event) => {
         setModelProgress(event)
-        setStatus(event.message || 'Downloading model')
         if (event.progress >= 1) {
+          setStatus(event.message ? `${event.message} downloaded` : 'Model downloaded')
           setModelProgress(null)
-          void refreshModels().catch((error) => setStatus(String(error)))
+          void refreshModels()
+        } else {
+          setStatus(event.message ? `Downloading ${event.message}` : 'Downloading model')
         }
       }),
       onWailsEvent<ModelDownloadFailureEvent>('model-download-canceled', (event) => {
         setModelProgress(null)
         setStatus(`Model download canceled: ${event.modelId}`)
-        void refreshModels().catch((error) => setStatus(String(error)))
+        void refreshModels()
       }),
       onWailsEvent<ModelDownloadFailureEvent>('model-download-error', (event) => {
         setModelProgress(null)
-        setStatus(event.error ? `Model download failed: ${event.error}` : `Model download failed: ${event.modelId}`)
-        void refreshModels().catch((error) => setStatus(String(error)))
+        setStatus(`Model download failed: ${event.error || event.modelId}`)
+        void refreshModels()
       }),
       onWailsEvent<ProgressEvent>('transcription-progress', (event) => {
         if (currentJobRef.current && event.jobId === currentJobRef.current) {
@@ -180,7 +190,7 @@ function App() {
         setStatus('Audio loaded')
       }
     } catch (error) {
-      setStatus(String(error))
+      setStatus(`Could not open the audio file: ${errorMessage(error)}`)
     }
   }
 
@@ -194,7 +204,7 @@ function App() {
         setStatus('Audio loaded')
       }
     } catch (error) {
-      setStatus(String(error))
+      setStatus(`Could not open the audio file: ${errorMessage(error)}`)
     }
   }
 
@@ -205,8 +215,8 @@ function App() {
       await DownloadModel(model.id)
     } catch (error) {
       setModelProgress(null)
-      setStatus(String(error))
-      void refreshModels().catch((refreshError) => setStatus(String(refreshError)))
+      setStatus(`Model download failed: ${errorMessage(error)}`)
+      void refreshModels()
     }
   }
 
@@ -214,9 +224,9 @@ function App() {
     try {
       await CancelModelDownload(model.id)
       setModelProgress(null)
-      setStatus(`Canceling ${model.name}`)
+      setStatus(`Canceling download of ${model.name}`)
     } catch (error) {
-      setStatus(String(error))
+      setStatus(`Could not cancel the download: ${errorMessage(error)}`)
     }
   }
 
@@ -253,7 +263,7 @@ function App() {
       setCurrentJobId(null)
       setBusy(false)
       setTranscriptionProgress(null)
-      setStatus(String(error))
+      setStatus(`Transcription failed: ${errorMessage(error)}`)
     }
   }
 
@@ -265,7 +275,7 @@ function App() {
       await CancelTranscription(currentJobRef.current)
       setStatus('Canceling transcription')
     } catch (error) {
-      setStatus(String(error))
+      setStatus(`Could not cancel transcription: ${errorMessage(error)}`)
     }
   }
 
@@ -282,7 +292,7 @@ function App() {
       setSession(next)
       setStatus(path ? `Exported: ${path}` : 'Export canceled')
     } catch (error) {
-      setStatus(`Export failed: ${String(error)}`)
+      setStatus(`Export failed: ${errorMessage(error)}`)
     } finally {
       setExporting(false)
     }
@@ -300,7 +310,7 @@ function App() {
         onExport={handleExport}
       />
       <div className="mx-auto grid max-w-7xl grid-cols-[minmax(0,1fr)] gap-4 p-4 lg:grid-cols-[360px_minmax(0,1fr)]">
-        <aside className="grid min-w-0 content-start gap-4">
+        <aside className="contents lg:grid lg:min-w-0 lg:content-start lg:gap-4">
           <ImportPanel source={source} disabled={busy} onPick={handlePick} onDropPath={handleDropPath} />
           <TranscriptionOptionsPanel
             languageMode={languageMode}
@@ -323,25 +333,30 @@ function App() {
           />
         </aside>
 
-        <section className="grid min-h-[620px] min-w-0 content-start gap-4 rounded-md border border-zinc-300 bg-white p-4">
+        <section className={`grid min-w-0 content-start gap-4 rounded-md border border-zinc-300 bg-white p-4 lg:order-none lg:min-h-[620px] ${busy || session ? 'order-first' : ''}`}>
           <div className="flex min-w-0 max-w-full flex-wrap items-start justify-between gap-4 overflow-hidden border-b border-zinc-200 pb-4">
             <div className="min-w-0">
-              <h1 className="truncate text-lg font-semibold text-zinc-950">
+              <h1 className="wrap-anywhere text-lg font-semibold text-zinc-950">
                 {source ? source.name : 'No audio selected'}
               </h1>
               <p className="mt-1 truncate text-sm text-zinc-500">
-                {source
-                  ? `${formatTimestamp(source.durationMs)} · ${source.size.toLocaleString()} bytes`
-                  : 'Choose or drop an audio file to begin.'}
+                {source ? (
+                  <>
+                    {source.durationMs > 0 && `${formatTimestamp(source.durationMs)} · `}
+                    {formatFileSize(source.size)}
+                  </>
+                ) : 'Choose or drop an audio file to begin.'}
               </p>
             </div>
             <div className="flex min-w-0 w-full max-w-full items-center gap-2 rounded-md border border-zinc-200 bg-zinc-50 px-3 py-2 text-sm text-zinc-600 sm:w-auto sm:min-w-52">
               {busy ? (
                 <Activity className="size-4 shrink-0 text-emerald-600" aria-hidden="true" />
+              ) : status === 'Transcription complete' ? (
+                <CircleCheck className="size-4 shrink-0 text-emerald-600" aria-hidden="true" />
               ) : (
-                <AlertCircle className="size-4 shrink-0 text-zinc-500" aria-hidden="true" />
+                <Info className="size-4 shrink-0 text-zinc-500" aria-hidden="true" />
               )}
-              <span className="min-w-0 truncate">{status}</span>
+              <span role="status" className="min-w-0 wrap-anywhere">{status}</span>
             </div>
           </div>
 
@@ -349,10 +364,10 @@ function App() {
             <Progress value={transcriptionProgress.progress} label={transcriptionProgress.message || 'Transcription'} />
           )}
 
-          <TranscriptEditor segments={segments} onChange={setSegments} />
+          <TranscriptEditor segments={segments} completed={session !== null} onChange={setSegments} />
 
           {session && (
-            <p className="text-xs text-zinc-500">
+            <p className="wrap-anywhere text-xs text-zinc-500">
               Session {session.id} · {session.modelName} · {currentJobId ? `Job ${currentJobId}` : 'Complete'}
             </p>
           )}

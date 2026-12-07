@@ -39,11 +39,9 @@ export function ImportPanel({ source, disabled = false, onPick, onDropPath }: Pr
       <Upload className="size-8 text-zinc-500" aria-hidden="true" />
       <div className="grid max-w-full gap-1">
         <div className="truncate text-sm font-medium text-zinc-900">
-          {source ? source.name : 'Drop mp3/wav interview file'}
+          {source ? source.name : 'Drop an MP3 or WAV file here'}
         </div>
-        <div className="truncate text-xs text-zinc-500">
-          {source ? source.path : 'or choose a file manually'}
-        </div>
+        {source && <div className="truncate text-xs text-zinc-500">{source.path}</div>}
       </div>
       <Button type="button" disabled={disabled} onClick={onPick}>
         Choose file

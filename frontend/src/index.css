@@ -22,5 +22,5 @@ body {
 
 button,
 textarea {
-  font: inherit;
+  font-family: inherit;
 }
