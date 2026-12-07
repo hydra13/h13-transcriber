@@ -19,7 +19,7 @@ describe('TranscriptionOptionsPanel', () => {
     const select = screen.getByLabelText('Transcription language')
 
     expect(select).toHaveValue('auto')
-    expect(screen.getByRole('option', { name: 'Auto detect' })).toHaveValue('auto')
+    expect(screen.getByRole('option', { name: 'Detect automatically' })).toHaveValue('auto')
     expect(screen.getByRole('option', { name: 'Russian' })).toHaveValue('ru')
     expect(screen.getByRole('option', { name: 'English' })).toHaveValue('en')
     expect(screen.getByRole('option', { name: 'Custom code' })).toHaveValue('custom')

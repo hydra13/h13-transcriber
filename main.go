@@ -19,9 +19,11 @@ func main() {
 	app := NewApp(*initialInput)
 
 	err := wails.Run(&options.App{
-		Title:  "H13Transcriber",
-		Width:  1180,
-		Height: 760,
+		Title:     "H13Transcriber",
+		Width:     1180,
+		Height:    760,
+		MinWidth:  320,
+		MinHeight: 480,
 		AssetServer: &assetserver.Options{
 			Assets: assets,
 		},

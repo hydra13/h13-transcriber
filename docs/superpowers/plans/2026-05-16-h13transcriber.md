@@ -1,52 +1,54 @@
 # H13Transcriber Implementation Plan
 
+This plan records the implementation steps proposed on May 16, 2026. Current build and test commands are in the [project README](../../../README.md).
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** Собрать MVP десктопного приложения H13Transcriber: открыть `mp3`/`wav`, скачать локальную Whisper-модель, транскрибировать через native whisper.cpp Go binding, отредактировать результат и экспортировать Markdown.
+**Goal** — Build an MVP desktop app that opens MP3 and WAV files, downloads a local Whisper model, transcribes audio through the native whisper.cpp Go binding, and lets the user edit the transcript and export it to Markdown.
 
-**Architecture:** Wails-приложение с React/TypeScript frontend и Go backend. Backend разделён на доменные типы, каталог/менеджер моделей, аудиодекодер, `TranscriptionEngine`, сервис транскрипции и тонкий Wails API. Frontend подписывается на Wails events для прогресса и работает с backend методами без polling-циклов.
+**Architecture** — A Wails app connects a React and TypeScript frontend to a Go backend. The backend contains shared domain types, a model catalog and manager, an audio decoder, a `TranscriptionEngine`, and a transcription service exposed through a small Wails API. The frontend calls backend methods and subscribes to Wails events for progress updates.
 
 **Tech Stack:** Wails v2, Go 1.24+, React, TypeScript, Vite, Animate UI/shadcn-style components, Tailwind CSS v4, Motion, lucide-react, whisper.cpp Go binding, cgo.
 
 ---
 
-## Структура Файлов
+## Repository layout
 
-После scaffold в репозитории должны быть такие ключевые файлы:
+The proposed project layout assigns these responsibilities to each file.
 
-- `main.go`: запуск Wails, парсинг `-i`, передача initial input в `App`.
-- `app.go`: Wails-bound методы, хранение `context.Context`, проксирование в backend-сервисы.
-- `Makefile`: единые команды `doctor`, `dev`, `test`, `build`, `build-whisper`.
-- `scripts/build-whisper.sh`: сборка `libwhisper.a` для Go binding.
-- `internal/domain/types.go`: общие типы `AudioSource`, `ModelInfo`, `TranscriptSession`, `TranscriptSegment`, progress events.
-- `internal/domain/markdown.go`: Markdown export из `TranscriptSession`.
-- `internal/domain/markdown_test.go`: unit-тесты Markdown export.
-- `internal/modelcatalog/catalog.go`: статический каталог мультиязычных Whisper-моделей.
-- `internal/models/manager.go`: директория моделей, скачивание, отмена, атомарное сохранение.
-- `internal/models/manager_test.go`: тесты статусов, путей и загрузки через `httptest`.
-- `internal/audio/decoder.go`: интерфейс и типы аудиодекодера.
-- `internal/audio/beep_decoder.go`: декодирование `wav`/`mp3`, downmix в mono, ресемпл в 16 kHz.
-- `internal/audio/decoder_test.go`: тесты WAV fixture и ошибки формата.
-- `internal/engine/engine.go`: общий `TranscriptionEngine`.
-- `internal/engine/whisper_engine.go`: реализация через `whisper.cpp/bindings/go/pkg/whisper`.
-- `internal/engine/fake_engine.go`: fake engine для тестов сервиса.
-- `internal/transcription/service.go`: orchestration: source -> decoder -> engine -> session.
-- `internal/transcription/service_test.go`: тесты retry, cancel и статусов.
-- `internal/session/store.go`: JSON-хранилище сессий.
-- `internal/session/store_test.go`: сохранение/чтение сессий.
-- `frontend/src/App.tsx`: основная рабочая поверхность.
-- `frontend/src/types.ts`: TypeScript-типы, зеркалящие Go DTO.
-- `frontend/src/lib/events.ts`: подписки на Wails events.
-- `frontend/src/lib/format.ts`: форматирование таймкодов и процентов.
-- `frontend/src/components/ModelPanel.tsx`: список моделей, выбор, загрузка.
-- `frontend/src/components/ImportPanel.tsx`: drag-and-drop и кнопка выбора файла.
-- `frontend/src/components/TranscriptEditor.tsx`: редактирование сегментов.
-- `frontend/src/components/Toolbar.tsx`: статус, действия, экспорт.
-- `frontend/src/components/ui/progress.tsx`: локально установленный Animate UI progress.
-- `frontend/src/components/ui/button.tsx`: shadcn/Animate-compatible button.
-- `frontend/src/index.css`: Tailwind v4 theme и layout tokens.
+- `main.go` starts Wails, parses `-i`, and passes the initial input to `App`.
+- `app.go` exposes methods to Wails, holds the `context.Context`, and delegates to backend services.
+- `Makefile` provides the `doctor`, `dev`, `test`, `build`, and `build-whisper` targets.
+- `scripts/build-whisper.sh` builds `libwhisper.a` for the Go binding.
+- `internal/domain/types.go` defines `AudioSource`, `ModelInfo`, `TranscriptSession`, `TranscriptSegment`, and progress events.
+- `internal/domain/markdown.go` renders a `TranscriptSession` as Markdown.
+- `internal/domain/markdown_test.go` tests Markdown export.
+- `internal/modelcatalog/catalog.go` lists the available multilingual Whisper models.
+- `internal/models/manager.go` manages the model directory, downloads, cancellation, and atomic saves.
+- `internal/models/manager_test.go` tests model status, paths, and downloads using `httptest`.
+- `internal/audio/decoder.go` defines the audio decoder interface and its input and output types.
+- `internal/audio/beep_decoder.go` decodes WAV and MP3, mixes the audio down to mono, and resamples it at 16 kHz.
+- `internal/audio/decoder_test.go` tests decoding with a WAV fixture and covers unsupported formats.
+- `internal/engine/engine.go` defines the shared `TranscriptionEngine` interface.
+- `internal/engine/whisper_engine.go` implements the engine using `whisper.cpp/bindings/go/pkg/whisper`.
+- `internal/engine/fake_engine.go` provides a fake engine for service tests.
+- `internal/transcription/service.go` passes source audio to the decoder and engine, then saves the resulting session.
+- `internal/transcription/service_test.go` tests retries, cancellation, and job status.
+- `internal/session/store.go` stores sessions as JSON.
+- `internal/session/store_test.go` tests saving and loading sessions.
+- `frontend/src/App.tsx` implements the main transcription workspace.
+- `frontend/src/types.ts` defines the TypeScript counterparts of the Go data transfer types.
+- `frontend/src/lib/events.ts` subscribes to Wails events.
+- `frontend/src/lib/format.ts` formats timestamps and percentages.
+- `frontend/src/components/ModelPanel.tsx` lists models and handles selection and downloads.
+- `frontend/src/components/ImportPanel.tsx` handles dropped files and provides a file picker.
+- `frontend/src/components/TranscriptEditor.tsx` lets users edit transcript segments.
+- `frontend/src/components/Toolbar.tsx` shows status and provides controls for transcription and export.
+- `frontend/src/components/ui/progress.tsx` contains the local Animate UI progress component.
+- `frontend/src/components/ui/button.tsx` provides a shadcn/Animate-compatible button.
+- `frontend/src/index.css` defines the Tailwind v4 theme and layout tokens.
 
-## Task 1: Wails Toolchain И Scaffold
+## Task 1: Wails Toolchain and Project Scaffold
 
 **Files:**
 - Create: `Makefile`
@@ -56,7 +58,7 @@
 - Modify: `app.go`
 - Modify: `wails.json`
 
-- [ ] **Step 1: Проверить текущие зависимости**
+- [ ] **Step 1: Check the installed tools**
 
 Run:
 
@@ -67,9 +69,9 @@ npm --version
 command -v wails || true
 ```
 
-Expected: Go `1.24.2` или новее для текущей машины, Node `22.x`, npm `10.x`; `wails` может отсутствовать.
+The original development machine should have Go `1.24.2` or later, Node.js `22.x`, and npm `10.x`. The Wails CLI may still need to be installed.
 
-- [ ] **Step 2: Установить Wails CLI, если он отсутствует**
+- [ ] **Step 2: Install the Wails CLI if needed**
 
 Run:
 
@@ -80,9 +82,9 @@ wails version
 wails doctor
 ```
 
-Expected: `wails version` печатает версию Wails v2, `wails doctor` не сообщает блокирующих ошибок для macOS.
+`wails version` should report Wails v2, and `wails doctor` should report no blocking issues on macOS.
 
-- [ ] **Step 3: Создать Wails scaffold во временной директории и перенести его в репозиторий**
+- [ ] **Step 3: Generate the Wails scaffold in a temporary directory and copy it into the repository**
 
 Run:
 
@@ -95,9 +97,9 @@ rsync -a "$tmpdir/H13Transcriber/" /Users/hydra13/sources/H13Transcriber/ \
 rm -rf "$tmpdir"
 ```
 
-Expected: в корне появились `main.go`, `app.go`, `wails.json`, `frontend/package.json`.
+The scaffold should create `main.go`, `app.go`, `wails.json`, and `frontend/package.json` under the project root.
 
-- [ ] **Step 4: Обновить `.gitignore`**
+- [ ] **Step 4: Update `.gitignore`**
 
 Create or modify `.gitignore` so it contains:
 
@@ -113,7 +115,7 @@ models/
 *.log
 ```
 
-- [ ] **Step 5: Добавить Makefile**
+- [ ] **Step 5: Add the Makefile**
 
 Create `Makefile`:
 
@@ -147,7 +149,7 @@ build: build-whisper
 	wails build
 ```
 
-- [ ] **Step 6: Добавить placeholder скрипт сборки whisper**
+- [ ] **Step 6: Add the initial whisper.cpp build script**
 
 Create `scripts/build-whisper.sh`:
 
@@ -173,7 +175,7 @@ Run:
 chmod +x scripts/build-whisper.sh
 ```
 
-- [ ] **Step 7: Проверить scaffold**
+- [ ] **Step 7: Verify the scaffold**
 
 Run:
 
@@ -192,14 +194,14 @@ git add .gitignore Makefile scripts/build-whisper.sh main.go app.go wails.json f
 git commit -m "chore: scaffold Wails React app"
 ```
 
-## Task 2: Domain Types И Markdown Export
+## Task 2: Domain Types and Markdown Export
 
 **Files:**
 - Create: `internal/domain/types.go`
 - Create: `internal/domain/markdown.go`
 - Create: `internal/domain/markdown_test.go`
 
-- [ ] **Step 1: Написать failing test для Markdown export**
+- [ ] **Step 1: Write a failing test for Markdown export**
 
 Create `internal/domain/markdown_test.go`:
 
@@ -223,8 +225,8 @@ func TestRenderMarkdownUsesEditedSegmentsAndMetadata(t *testing.T) {
 		ModelName:  "Whisper V3 Medium",
 		EngineID:   "whisper.cpp",
 		Edited: []TranscriptSegment{
-			{ID: "s1", StartMS: 2000, EndMS: 8000, Text: "Первый ответ."},
-			{ID: "s2", StartMS: 9000, EndMS: 16000, Text: "Второй ответ."},
+			{ID: "s1", StartMS: 2000, EndMS: 8000, Text: "First answer."},
+			{ID: "s2", StartMS: 9000, EndMS: 16000, Text: "Second answer."},
 		},
 	}
 
@@ -237,8 +239,8 @@ func TestRenderMarkdownUsesEditedSegmentsAndMetadata(t *testing.T) {
 		"Model: Whisper V3 Medium",
 		"Engine: whisper.cpp",
 		"## Transcript",
-		"[00:00:02 - 00:00:08] Первый ответ.",
-		"[00:00:09 - 00:00:16] Второй ответ.",
+		"[00:00:02 - 00:00:08] First answer.",
+		"[00:00:09 - 00:00:16] Second answer.",
 	} {
 		if !strings.Contains(got, want) {
 			t.Fatalf("markdown does not contain %q:\n%s", want, got)
@@ -272,7 +274,7 @@ go test ./internal/domain
 
 Expected: FAIL because package `internal/domain` does not exist.
 
-- [ ] **Step 3: Добавить доменные типы**
+- [ ] **Step 3: Add the domain types**
 
 Create `internal/domain/types.go`:
 
@@ -328,7 +330,7 @@ type ProgressEvent struct {
 }
 ```
 
-- [ ] **Step 4: Реализовать Markdown export**
+- [ ] **Step 4: Implement Markdown export**
 
 Create `internal/domain/markdown.go`:
 
@@ -400,14 +402,14 @@ git add internal/domain
 git commit -m "feat: add transcript domain and markdown export"
 ```
 
-## Task 3: Model Catalog И Download Manager
+## Task 3: Model Catalog and Download Manager
 
 **Files:**
 - Create: `internal/modelcatalog/catalog.go`
 - Create: `internal/models/manager.go`
 - Create: `internal/models/manager_test.go`
 
-- [ ] **Step 1: Написать failing tests для ModelManager**
+- [ ] **Step 1: Write failing tests for the model manager**
 
 Create `internal/models/manager_test.go`:
 
@@ -489,7 +491,7 @@ go test ./internal/models
 
 Expected: FAIL because package implementation does not exist.
 
-- [ ] **Step 3: Добавить каталог моделей**
+- [ ] **Step 3: Add the model catalog**
 
 Create `internal/modelcatalog/catalog.go`:
 
@@ -506,7 +508,7 @@ func DefaultWhisperModels() []domain.ModelInfo {
 			FileName:    "ggml-large-v3-turbo.bin",
 			URL:         "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-large-v3-turbo.bin?download=true",
 			SizeBytes:   1624 * 1000 * 1000,
-			Description: "Максимальное качество для длинных интервью.",
+			Description: "Highest quality for long interviews.",
 		},
 		{
 			ID:          "whisper-v3-medium",
@@ -514,7 +516,7 @@ func DefaultWhisperModels() []domain.ModelInfo {
 			FileName:    "ggml-large-v3-turbo-q8_0.bin",
 			URL:         "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-large-v3-turbo-q8_0.bin?download=true",
 			SizeBytes:   874 * 1000 * 1000,
-			Description: "Баланс скорости и качества.",
+			Description: "Balances speed and quality.",
 		},
 		{
 			ID:          "whisper-v3-small",
@@ -522,13 +524,13 @@ func DefaultWhisperModels() []domain.ModelInfo {
 			FileName:    "ggml-large-v3-turbo-q5_0.bin",
 			URL:         "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-large-v3-turbo-q5_0.bin?download=true",
 			SizeBytes:   574 * 1000 * 1000,
-			Description: "Быстрый режим для черновой транскрипции.",
+			Description: "Fast draft transcription.",
 		},
 	}
 }
 ```
 
-- [ ] **Step 4: Реализовать ModelManager**
+- [ ] **Step 4: Implement the model manager**
 
 Create `internal/models/manager.go`:
 
@@ -700,7 +702,7 @@ git commit -m "feat: add model catalog and download manager"
 - Modify: `go.mod`
 - Modify: `go.sum`
 
-- [ ] **Step 1: Добавить зависимости аудиодекодера**
+- [ ] **Step 1: Add the audio decoder dependencies**
 
 Run:
 
@@ -710,9 +712,9 @@ go get github.com/faiface/beep/mp3@latest
 go get github.com/faiface/beep/wav@latest
 ```
 
-Expected: `go.mod` содержит `github.com/faiface/beep`.
+`go.mod` should now include `github.com/faiface/beep`.
 
-- [ ] **Step 2: Написать failing tests для WAV decode**
+- [ ] **Step 2: Write failing tests for WAV decoding**
 
 Create `internal/audio/decoder_test.go`:
 
@@ -803,7 +805,7 @@ go test ./internal/audio
 
 Expected: FAIL because `NewBeepDecoder` is undefined.
 
-- [ ] **Step 4: Добавить интерфейс декодера**
+- [ ] **Step 4: Add the decoder interface**
 
 Create `internal/audio/decoder.go`:
 
@@ -821,7 +823,7 @@ type Decoder interface {
 }
 ```
 
-- [ ] **Step 5: Реализовать BeepDecoder**
+- [ ] **Step 5: Implement `BeepDecoder`**
 
 Create `internal/audio/beep_decoder.go`:
 
@@ -925,7 +927,7 @@ git commit -m "feat: add audio decoder"
 - Modify: `go.mod`
 - Modify: `go.sum`
 
-- [ ] **Step 1: Добавить whisper.cpp submodule**
+- [ ] **Step 1: Add the whisper.cpp submodule**
 
 Run:
 
@@ -936,7 +938,7 @@ git submodule update --init --recursive
 
 Expected: `third_party/whisper.cpp/bindings/go` exists.
 
-- [ ] **Step 2: Добавить Go binding dependency**
+- [ ] **Step 2: Add the Go binding dependency**
 
 Run:
 
@@ -946,7 +948,7 @@ go get github.com/ggerganov/whisper.cpp/bindings/go/pkg/whisper@latest
 
 Expected: `go.mod` contains `github.com/ggerganov/whisper.cpp/bindings/go`.
 
-- [ ] **Step 3: Проверить сборку libwhisper**
+- [ ] **Step 3: Verify the libwhisper build**
 
 Run:
 
@@ -957,7 +959,7 @@ test -f third_party/whisper.cpp/bindings/go/build/libwhisper.a
 
 Expected: `libwhisper.a` exists.
 
-- [ ] **Step 4: Написать tests для engine contract через fake engine**
+- [ ] **Step 4: Test the engine contract with a fake engine**
 
 Create `internal/engine/engine_test.go`:
 
@@ -996,7 +998,7 @@ go test ./internal/engine
 
 Expected: FAIL because `NewFakeEngine` is undefined.
 
-- [ ] **Step 6: Добавить engine interface и fake engine**
+- [ ] **Step 6: Add the engine interface and fake engine**
 
 Create `internal/engine/engine.go`:
 
@@ -1226,7 +1228,7 @@ git add .gitmodules third_party/whisper.cpp scripts/build-whisper.sh go.mod go.s
 git commit -m "feat: add whisper engine binding"
 ```
 
-## Task 6: Session Store И Transcription Service
+## Task 6: Session Store and Transcription Service
 
 **Files:**
 - Create: `internal/session/store.go`
@@ -1234,7 +1236,7 @@ git commit -m "feat: add whisper engine binding"
 - Create: `internal/transcription/service.go`
 - Create: `internal/transcription/service_test.go`
 
-- [ ] **Step 1: Написать store tests**
+- [ ] **Step 1: Write tests for the session store**
 
 Create `internal/session/store_test.go`:
 
@@ -1277,7 +1279,7 @@ go test ./internal/session
 
 Expected: FAIL because `NewStore` is undefined.
 
-- [ ] **Step 3: Реализовать JSON store**
+- [ ] **Step 3: Implement the JSON store**
 
 Create `internal/session/store.go`:
 
@@ -1329,7 +1331,7 @@ func (s *Store) Load(id string) (domain.TranscriptSession, error) {
 }
 ```
 
-- [ ] **Step 4: Написать service test через fake engine**
+- [ ] **Step 4: Test the transcription service with a fake engine**
 
 Create `internal/transcription/service_test.go`:
 
@@ -1381,7 +1383,7 @@ go test ./internal/transcription
 
 Expected: FAIL because `NewService` is undefined.
 
-- [ ] **Step 6: Реализовать TranscriptionService**
+- [ ] **Step 6: Implement the transcription service**
 
 Create `internal/transcription/service.go`:
 
@@ -1471,7 +1473,7 @@ git add go.mod go.sum internal/session internal/transcription
 git commit -m "feat: add transcription sessions"
 ```
 
-## Task 7: Wails API, Events И CLI `-i`
+## Task 7: Wails API, Events, and the `-i` Flag
 
 **Files:**
 - Modify: `main.go`
@@ -1479,7 +1481,7 @@ git commit -m "feat: add transcription sessions"
 - Create: `internal/paths/paths.go`
 - Create: `internal/paths/paths_test.go`
 
-- [ ] **Step 1: Написать tests для app directories**
+- [ ] **Step 1: Write tests for application directory paths**
 
 Create `internal/paths/paths_test.go`:
 
@@ -1509,7 +1511,7 @@ go test ./internal/paths
 
 Expected: FAIL because package is missing.
 
-- [ ] **Step 3: Реализовать paths**
+- [ ] **Step 3: Implement the path helpers**
 
 Create `internal/paths/paths.go`:
 
@@ -1534,7 +1536,7 @@ func ForBase(base string) Dirs {
 }
 ```
 
-- [ ] **Step 4: Обновить `main.go` для `-i`**
+- [ ] **Step 4: Handle the `-i` flag in `main.go`**
 
 Modify `main.go` so the top-level flow is:
 
@@ -1577,7 +1579,7 @@ func main() {
 }
 ```
 
-- [ ] **Step 5: Обновить `app.go` как Wails facade**
+- [ ] **Step 5: Expose the backend through Wails in `app.go`**
 
 Modify `app.go` so it exposes methods:
 
@@ -1709,7 +1711,7 @@ git commit -m "feat: expose Wails transcription API"
 - Create: `frontend/src/components/ui/button.tsx`
 - Create: `frontend/src/components/ui/progress.tsx`
 
-- [ ] **Step 1: Установить frontend dependencies**
+- [ ] **Step 1: Install the frontend dependencies**
 
 Run:
 
@@ -1721,7 +1723,7 @@ npm install -D vitest @testing-library/react @testing-library/jest-dom jsdom
 
 Expected: `package.json` contains runtime dependencies for Tailwind, Motion, lucide-react, clsx and tailwind-merge.
 
-- [ ] **Step 2: Добавить UI utilities**
+- [ ] **Step 2: Add the UI utilities**
 
 Create `frontend/src/lib/format.ts`:
 
@@ -1789,7 +1791,7 @@ export type ProgressEvent = {
 };
 ```
 
-- [ ] **Step 3: Добавить базовые UI компоненты**
+- [ ] **Step 3: Add the basic UI components**
 
 Create `frontend/src/components/ui/button.tsx`:
 
@@ -1842,7 +1844,7 @@ export function Progress({ value, label }: ProgressProps) {
 }
 ```
 
-- [ ] **Step 4: Заменить стартовый CSS на рабочую поверхность**
+- [ ] **Step 4: Replace the starter CSS with the workspace styles**
 
 Modify `frontend/src/index.css`:
 
@@ -1894,7 +1896,7 @@ git commit -m "feat: add frontend foundation"
 - Create: `frontend/src/components/Toolbar.tsx`
 - Create: `frontend/src/lib/events.ts`
 
-- [ ] **Step 1: Добавить Wails event helper**
+- [ ] **Step 1: Add a helper for Wails events**
 
 Create `frontend/src/lib/events.ts`:
 
@@ -1907,7 +1909,7 @@ export function onWailsEvent<T>(name: string, handler: (payload: T) => void): ()
 }
 ```
 
-- [ ] **Step 2: Добавить ImportPanel**
+- [ ] **Step 2: Add `ImportPanel`**
 
 Create `frontend/src/components/ImportPanel.tsx`:
 
@@ -1944,7 +1946,7 @@ export function ImportPanel({ source, onPick, onDropPath }: Props) {
 }
 ```
 
-- [ ] **Step 3: Добавить ModelPanel**
+- [ ] **Step 3: Add `ModelPanel`**
 
 Create `frontend/src/components/ModelPanel.tsx`:
 
@@ -1995,7 +1997,7 @@ export function ModelPanel({ models, selected, progress, onSelect, onDownload }:
 }
 ```
 
-- [ ] **Step 4: Добавить TranscriptEditor**
+- [ ] **Step 4: Add `TranscriptEditor`**
 
 Create `frontend/src/components/TranscriptEditor.tsx`:
 
@@ -2035,7 +2037,7 @@ export function TranscriptEditor({ segments, onChange }: Props) {
 }
 ```
 
-- [ ] **Step 5: Добавить Toolbar**
+- [ ] **Step 5: Add the toolbar**
 
 Create `frontend/src/components/Toolbar.tsx`:
 
@@ -2070,7 +2072,7 @@ export function Toolbar({ canTranscribe, canExport, isBusy, onTranscribe, onExpo
 }
 ```
 
-- [ ] **Step 6: Собрать App.tsx вокруг Wails API**
+- [ ] **Step 6: Connect `App.tsx` to the Wails API**
 
 Modify `frontend/src/App.tsx`:
 
@@ -2203,9 +2205,9 @@ git commit -m "feat: build transcription workflow UI"
 - Modify: `app.go`
 - Modify: `frontend/src/App.tsx`
 
-- [ ] **Step 1: Проверить, что session store уже поддерживает обновление**
+- [ ] **Step 1: Verify that the session store can update an existing transcript**
 
-`internal/session/store.go` уже использует `Save(session)` как create/update путь через атомарную запись JSON.
+The `Save(session)` method in `internal/session/store.go` already creates or updates a session by writing its JSON atomically.
 
 Run:
 
@@ -2215,7 +2217,7 @@ go test ./internal/session ./internal/domain
 
 Expected: PASS.
 
-- [ ] **Step 2: Добавить backend methods для сохранения и экспорта**
+- [ ] **Step 2: Add backend methods for saving and exporting transcripts**
 
 Append to `app.go`:
 
@@ -2263,7 +2265,7 @@ wails generate module
 
 Expected: generated TypeScript contains `SaveTranscript` and `ExportMarkdown`.
 
-- [ ] **Step 4: Использовать backend export в frontend**
+- [ ] **Step 4: Call the backend export method from the frontend**
 
 Modify imports in `frontend/src/App.tsx`:
 
@@ -2300,20 +2302,20 @@ git add app.go frontend/src/App.tsx frontend/wailsjs internal/session
 git commit -m "feat: export edited transcript markdown"
 ```
 
-## Task 11: End-To-End Verification И Polish
+## Task 11: End-to-End Verification and Polish
 
 **Files:**
 - Modify: `README.md`
 - Modify: `docs/superpowers/specs/2026-05-16-h13transcriber-design.md` only if implementation discoveries require a factual correction.
 
-- [ ] **Step 1: Добавить README с командами**
+- [ ] **Step 1: Add development commands to the README**
 
 Create `README.md`:
 
 ````md
 # H13Transcriber
 
-Десктопное приложение для локальной транскрипции `mp3`/`wav` в редактируемый текст с экспортом в Markdown.
+A desktop app for transcribing MP3 and WAV recordings locally, editing the resulting text, and exporting it to Markdown.
 
 ## Development
 
@@ -2333,7 +2335,7 @@ make dev
 ```
 ````
 
-- [ ] **Step 2: Запустить полную проверку**
+- [ ] **Step 2: Run the full set of checks**
 
 Run:
 
@@ -2345,7 +2347,7 @@ npm --prefix frontend run build
 
 Expected: all commands pass.
 
-- [ ] **Step 3: Запустить приложение**
+- [ ] **Step 3: Start the app**
 
 Run:
 
@@ -2398,7 +2400,7 @@ Spec coverage:
 - repeat transcription with another model: Tasks 6 and 9 allow choosing a different model and rerunning `Transcribe`.
 - Markdown export after edits: Tasks 2 and 10.
 - no speaker split in MVP: domain keeps optional `Speaker`, UI does not expose it.
-- Russian spec/plan: this document and the design spec are in Russian.
+- Documentation language: the original implementation plan and design specification were written in Russian.
 
 Placeholder scan:
 

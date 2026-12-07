@@ -133,7 +133,7 @@ func TestDownloadRejectsDuplicateInFlight(t *testing.T) {
 		}
 		t.Fatal("expected duplicate download to be rejected promptly")
 	}
-	if secondErr == nil || !strings.Contains(secondErr.Error(), `model "small" download already in progress`) {
+	if secondErr == nil || !strings.Contains(secondErr.Error(), `model "small" is already downloading`) {
 		close(releaseRequest)
 		<-firstDone
 		t.Fatalf("expected already in progress error, got %v", secondErr)
@@ -182,7 +182,7 @@ func TestDownloadRejectsDuplicateWhenTargetAppearsWhileInFlight(t *testing.T) {
 	}
 
 	secondErr := manager.Download(context.Background(), "small", nil)
-	if secondErr == nil || !strings.Contains(secondErr.Error(), `model "small" download already in progress`) {
+	if secondErr == nil || !strings.Contains(secondErr.Error(), `model "small" is already downloading`) {
 		close(releaseRequest)
 		<-firstDone
 		t.Fatalf("expected already in progress error, got %v", secondErr)

@@ -30,7 +30,7 @@ func (store *Store) Save(session domain.TranscriptSession) error {
 		return err
 	}
 	if err := os.Chmod(store.dir, 0o700); err != nil {
-		return fmt.Errorf("chmod session dir: %w", err)
+		return fmt.Errorf("could not set permissions on the session folder: %w", err)
 	}
 
 	data, err := json.MarshalIndent(session, "", "  ")
@@ -81,7 +81,7 @@ func (store *Store) path(id string) string {
 
 func validateSessionID(id string) (string, error) {
 	if id == "" || id == "." || id == ".." || filepath.IsAbs(id) || !validSessionID.MatchString(id) {
-		return "", fmt.Errorf("invalid session id %q", id)
+		return "", fmt.Errorf("invalid session ID %q", id)
 	}
 	return id, nil
 }

@@ -61,6 +61,9 @@ func TestOpenAudioFileRejectsUnsupportedExtension(t *testing.T) {
 	if err == nil {
 		t.Fatal("OpenAudioFile() error = nil, want unsupported extension rejection")
 	}
+	if !strings.Contains(err.Error(), "MP3 or WAV") {
+		t.Fatalf("unsupported file error should name the supported formats, got %q", err)
+	}
 }
 
 func TestOpenAudioFileReturnsAbsolutePathForRelativeInput(t *testing.T) {
@@ -127,6 +130,9 @@ func TestAppExportMarkdownSavesTranscriptBeforeWritingEditedMarkdown(t *testing.
 	app.saveFileDialog = func(ctx context.Context, options runtime.SaveDialogOptions) (string, error) {
 		if ctx != app.ctx {
 			t.Fatalf("save dialog context = %v, want app context", ctx)
+		}
+		if options.Title != "Export transcript as Markdown" {
+			t.Fatalf("unexpected export dialog title %q", options.Title)
 		}
 		if options.DefaultFilename != "interview.md" {
 			t.Fatalf("default filename = %q, want interview.md", options.DefaultFilename)

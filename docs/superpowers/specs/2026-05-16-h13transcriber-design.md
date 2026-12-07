@@ -1,75 +1,70 @@
-# H13Transcriber: дизайн приложения
+# H13Transcriber application design
 
-Дата: 2026-05-16
+May 16, 2026. This document records the design proposed for the first release.
 
-## Контекст
+## Context
 
-H13Transcriber — десктопное приложение для многократной локальной транскрипции аудиофайлов интервью. Целевая платформа первой версии — macOS, с архитектурой без жёсткой привязки к macOS, чтобы позже добавить Linux и Windows.
+H13Transcriber is a desktop app for transcribing recorded interviews locally. The first release targets macOS. Keeping platform-specific code behind interfaces leaves room for Linux and Windows versions later.
 
-Технологический стек:
+The proposed stack includes:
 
-- Wails + Go для desktop/backend-слоя.
-- React + TypeScript для интерфейса.
-- Animate UI для UI-компонентов и анимаций.
-- whisper.cpp через официальный Go/cgo binding для локальной транскрипции.
+- Wails and Go for the desktop app and backend.
+- React and TypeScript for the interface.
+- Animate UI for components and animations.
+- whisper.cpp and its official Go/cgo bindings for local transcription.
 
-Главный пользовательский сценарий: открыть `mp3` или `wav`, выбрать локальную модель, получить текст, проверить и поправить результат в приложении, при необходимости перетранскрибировать другой моделью, затем экспортировать Markdown-файл.
+A user opens an MP3 or WAV recording, selects a local model, and transcribes the interview. They review and edit the transcript in the app, try another model if needed, and export the result as Markdown.
 
-## Цели MVP
+## MVP goals
 
-- Поддержать входные файлы `mp3` и `wav`.
-- Поддержать три способа открытия файла:
-  - drag-and-drop в окно приложения;
-  - выбор файла по кнопке;
-  - запуск приложения с флагом `-i /path/to/audio.mp3`.
-- Использовать локальные Whisper-модели без облачных API.
-- Скачивать модели из приложения и показывать прогресс загрузки.
-- Транскрибировать через native whisper.cpp binding, без запуска `whisper.cpp` CLI как внешней команды.
-- Показывать результат как редактируемый набор сегментов с таймкодами.
-- Позволить повторить транскрипцию того же источника другой моделью.
-- Экспортировать отредактированный результат в Markdown.
+- Accept MP3 and WAV files.
+- Offer three ways to open a recording. Users can drop it onto the app window, choose it in a file dialog, or launch the app with `-i /path/to/audio.mp3`.
+- Run Whisper models locally without a cloud API.
+- Download models from the app and show download progress.
+- Call whisper.cpp in process through its native bindings.
+- Display the transcript as editable segments with timestamps.
+- Allow users to transcribe the same recording again with a different model.
+- Export the edited transcript to Markdown.
 
-## Не входит в MVP
+## Outside the MVP
 
-- Разделение по спикерам.
-- Parakeet/FluidAudio в интерфейсе.
-- Запись с микрофона, диктовка, глобальные хоткеи.
-- Облачная транскрипция.
-- Синхронизация проектов между устройствами.
-- Субтитры SRT/VTT.
+- Speaker diarization.
+- Parakeet or FluidAudio in the interface.
+- Microphone recording, dictation, or global hotkeys.
+- Cloud transcription.
+- Project synchronization across devices.
+- SRT or VTT subtitles.
 
-## Архитектурные решения
+## Architecture
 
-Мы переиспользуем архитектурные идеи OpenSuperWhisper, но переносим их на стек Wails/Go:
+The design adapts several ideas from OpenSuperWhisper to Wails and Go:
 
-- общий интерфейс движка транскрипции;
-- менеджер моделей с каталогом, локальной директорией и прогрессом загрузки;
-- загрузка модели один раз и переиспользование контекста для повторных транскрипций;
-- прогресс транскрипции через callback whisper.cpp;
-- очередь/состояние текущей задачи;
-- повторная транскрипция исходного файла другой моделью.
+- A shared transcription engine interface.
+- A model manager with a catalog, a local model directory, and download progress.
+- Loading a model once and reusing its context across transcription jobs.
+- A whisper.cpp callback that reports transcription progress.
+- A job queue and a way to track the state of the current job.
+- The option to run the original file through another model.
 
-Техническое отличие: OpenSuperWhisper реализует Swift wrapper вокруг C API whisper.cpp и использует AVFoundation для декодирования аудио. H13Transcriber использует официальный Go binding `ggml-org/whisper.cpp/bindings/go/pkg/whisper`, а аудиодекодирование прячет за Go-интерфейсом `AudioDecoder`.
+OpenSuperWhisper wraps the whisper.cpp C API in Swift and decodes audio with AVFoundation. The proposed Go implementation uses the official `ggml-org/whisper.cpp/bindings/go/pkg/whisper` binding and provides a separate `AudioDecoder` interface for audio decoding.
 
-## Компоненты
+## Components
 
 ### Frontend
 
-React-приложение строится как рабочая поверхность, а не как landing page.
+The React interface is a workspace for reviewing a recording and editing its transcript.
 
-Основные зоны:
+- The toolbar shows the current file, model, and job status and provides controls for choosing a recording and exporting the result.
+- The import area accepts dropped files and explains how to open a recording when none is selected.
+- The model list shows which models are on disk, lets users download or select a model, and displays download progress.
+- The editor displays each segment as `[start -> end] text` and lets the user edit its text.
+- The action panel provides **Transcribe**, **Cancel**, **Try another model**, and **Export Markdown**.
 
-- верхняя панель: текущий файл, модель, статус задачи, кнопки выбора файла и экспорта;
-- зона импорта: drag-and-drop состояние, подсказка до выбора файла;
-- список моделей: локальный статус, кнопка скачивания, прогресс, выбор модели;
-- редактор результата: сегменты `[start -> end] text`, редактируемый текст каждого сегмента;
-- панель действий: `Transcribe`, `Cancel`, `Try another model`, `Export Markdown`.
+The proposed interface uses Animate UI for buttons, progress bars, dialogs, tabs or segmented controls, scroll areas, and transitions. Components that need customization can be copied into the project and edited there.
 
-Animate UI используется для кнопок, progress bar, modal/dialog, tabs/segmented controls, scroll area и аккуратных transitions. Если конкретный компонент Animate UI требует локальной адаптации, компонент копируется в проект и остаётся редактируемым.
+### Wails backend
 
-### Backend Wails
-
-Go-слой предоставляет frontend-методы:
+The Go layer exposes these methods to the frontend:
 
 - `ListModels() []ModelInfo`
 - `DownloadModel(modelID string) error`
@@ -82,11 +77,9 @@ Go-слой предоставляет frontend-методы:
 - `SaveTranscript(session TranscriptSession)`
 - `ExportMarkdown(session TranscriptSession) string`
 
-Прогресс загрузки и транскрипции отправляется в UI через Wails events. `Transcribe` сразу возвращает `jobID`, а terminal events `transcription-complete`, `transcription-error` и `transcription-canceled` обновляют редактор без polling-циклов.
+Wails events report download and transcription progress. `Transcribe` returns a `jobID` immediately. The editor updates when it receives `transcription-complete`, `transcription-error`, or `transcription-canceled`.
 
 ### TranscriptionEngine
-
-Интерфейс движка:
 
 ```go
 type TranscriptionEngine interface {
@@ -97,50 +90,41 @@ type TranscriptionEngine interface {
 }
 ```
 
-В MVP есть только `WhisperEngine`, но интерфейс не содержит Whisper-специфичных типов. Это позволит позже добавить Parakeet или другой локальный движок отдельной итерацией, не меняя UI-поток.
+`WhisperEngine` is the only engine in the MVP. The interface uses engine-independent types so a future release can add Parakeet or another local engine while retaining the same UI workflow.
 
 ### AudioDecoder
 
-`AudioDecoder` принимает путь к файлу и отдаёт `PCMInput`: mono, `float32`, 16 kHz. В MVP поддерживаются `mp3` и `wav`.
+`AudioDecoder` takes a file path and returns `PCMInput` containing mono, 16 kHz, `float32` samples. It supports MP3 and WAV in the MVP.
 
-Поведение:
+The decoder checks that the file exists and has a supported extension, decodes the audio, mixes the channels down to mono, and resamples at 16 kHz. It reports the duration and sample rate on success and provides a diagnostic error on failure.
 
-- валидировать существование файла и расширение;
-- декодировать `wav` и `mp3`;
-- приводить к mono;
-- ресемплировать в 16 kHz;
-- возвращать длительность, sample rate и диагностические ошибки.
-
-Декодер изолирован интерфейсом, чтобы при необходимости заменить pure-Go реализацию на платформенный backend или ffmpeg fallback без изменения `WhisperEngine`.
+The interface allows a platform-specific decoder or an FFmpeg fallback to replace the pure-Go implementation without changes to `WhisperEngine`.
 
 ### ModelManager
 
-Модели хранятся в пользовательской директории приложения:
+The proposed model directories are:
 
-- macOS: `~/Library/Application Support/H13Transcriber/models`
-- Linux: `~/.local/share/H13Transcriber/models`
-- Windows: `%AppData%\\H13Transcriber\\models`
+| Platform | Directory |
+| --- | --- |
+| macOS | `~/Library/Application Support/H13Transcriber/models` |
+| Linux | `~/.local/share/H13Transcriber/models` |
+| Windows | `%AppData%\H13Transcriber\models` |
 
-Начальный каталог моделей использует multilingual `large-v3-turbo` из whisper.cpp в трёх quantization-профилях:
+The initial catalog calls for three variants of the multilingual whisper.cpp `large-v3-turbo` model:
 
-- `Whisper Large v3 Turbo Q5`: `ggml-large-v3-turbo-q5_0.bin`, рекомендуемый быстрый старт;
-- `Whisper Large v3 Turbo Q8`: `ggml-large-v3-turbo-q8_0.bin`, более точный quantized-вариант;
-- `Whisper Large v3 Turbo`: `ggml-large-v3-turbo.bin`, полный Turbo-профиль без квантизации.
+| Model | File | Intended use |
+| --- | --- | --- |
+| Whisper Large v3 Turbo Q5 | `ggml-large-v3-turbo-q5_0.bin` | Recommended starting point for a quick first run. |
+| Whisper Large v3 Turbo Q8 | `ggml-large-v3-turbo-q8_0.bin` | Higher-precision quantized model. |
+| Whisper Large v3 Turbo | `ggml-large-v3-turbo.bin` | Full, unquantized Turbo model. |
 
-Для интервью на русском не используем `tiny.en` как дефолтную модель. Пользователь должен явно скачать одну из мультиязычных моделей.
+For Russian interviews, users explicitly download one of the multilingual models. The English-only `tiny.en` model is unsuitable as the default.
 
-Загрузка модели:
-
-- HTTP-загрузка с прогрессом по `Content-Length`;
-- линейный индикатор прогресса, если размер известен;
-- круговой или неопределённый индикатор прогресса, если сервер не отдаёт размер;
-- отмена загрузки;
-- атомарное сохранение через временный файл и rename;
-- проверка наличия модели перед повторной загрузкой.
+The manager checks whether the model is already on disk before starting an HTTP download. When the server supplies `Content-Length`, the UI shows a progress bar. Otherwise it shows a spinner or another indeterminate indicator. Users can cancel a download. The manager writes to a temporary file and renames it atomically when the download completes.
 
 ### TranscriptSession
 
-Сессия хранится как JSON в директории приложения:
+Sessions are stored as JSON in the application directory.
 
 ```go
 type TranscriptSession struct {
@@ -164,25 +148,25 @@ type TranscriptSegment struct {
 }
 ```
 
-Поле `Speaker` есть для будущего расширения, но в MVP не отображается и не заполняется.
+The MVP reserves `Speaker` for future use and leaves it empty and hidden.
 
-## Поток данных
+## Data flow
 
-1. Пользователь открывает файл через drag-and-drop, кнопку или `-i`.
-2. Backend нормализует путь и создаёт `AudioSource`.
-3. UI показывает источник и предлагает выбрать или скачать модель.
-4. `ModelManager` скачивает модель при необходимости и сообщает прогресс.
-5. `WhisperEngine` загружает выбранную модель.
-6. `AudioDecoder` декодирует файл в `PCMInput`.
-7. `WhisperEngine` вызывает whisper.cpp binding и отдаёт прогресс.
-8. Backend собирает `TranscriptSegment` с таймкодами.
-9. UI показывает редактируемый результат.
-10. Пользователь правит текст или запускает повторную транскрипцию другой моделью.
-11. Export передаёт отредактированную сессию в backend, backend открывает нативный save dialog и записывает Markdown-файл.
+1. The user opens a file by dropping it onto the window, choosing it from the dialog, or passing `-i`.
+2. The backend normalizes the path and creates an `AudioSource`.
+3. The UI displays the source and prompts the user to choose or download a model.
+4. If needed, `ModelManager` downloads the model and reports progress.
+5. `WhisperEngine` loads the selected model.
+6. `AudioDecoder` decodes the file into `PCMInput`.
+7. `WhisperEngine` calls the whisper.cpp binding and reports progress.
+8. The backend collects timestamped `TranscriptSegment` values.
+9. The editor displays the transcript.
+10. The user edits the text or transcribes the recording again with another model.
+11. On export, the frontend sends the edited session to the backend. The backend opens a native save dialog and writes the Markdown file.
 
 ## Markdown export
 
-Файл экспортируется только после просмотра результата. Формат:
+After reviewing the transcript, the user can export a file in this format:
 
 ```md
 # interview.mp3
@@ -194,78 +178,76 @@ Engine: whisper.cpp
 
 ## Transcript
 
-[00:00:02 - 00:00:08] Пример текста.
-[00:00:09 - 00:00:16] Следующий сегмент.
+[00:00:02 - 00:00:08] Sample text.
+[00:00:09 - 00:00:16] Next segment.
 ```
 
-Дата создания — дата экспорта Markdown-файла, а не дата исходного аудио.
+`Created` records the date and time of export.
 
 ## CLI input
 
-Флаг `-i` обрабатывается до запуска Wails runtime. Если путь валиден, приложение стартует уже с выбранным `AudioSource`. Если путь невалиден, приложение открывается в обычном режиме и показывает ошибку в UI.
-
-Пример:
+The app parses `-i` before starting the Wails runtime. A valid path opens the app with the corresponding `AudioSource` selected. For an invalid path, the app opens normally and reports the error in the UI.
 
 ```bash
 H13Transcriber -i ~/interviews/candidate.mp3
 ```
 
-## Ошибки и состояния
+## Errors and states
 
-UI должен явно показывать:
+The UI should tell the user when:
 
-- модель не выбрана;
-- модель ещё не скачана;
-- ошибка загрузки модели;
-- неподдерживаемый формат файла;
-- ошибка декодирования;
-- ошибка инициализации whisper.cpp;
-- транскрипция отменена;
-- речь не найдена;
-- исходный файл был удалён перед повторной транскрипцией.
+- They still need to select a model.
+- The selected model needs to be downloaded.
+- A model download fails.
+- The file format is unsupported.
+- Audio decoding fails.
+- whisper.cpp fails to initialize.
+- Transcription is canceled.
+- The engine detects no speech.
+- The source file has been removed since the previous transcription.
 
-Отмена загрузки и транскрипции не считается ошибкой пользователя.
+Cancellation is a normal outcome for both downloads and transcription jobs.
 
-## Тестирование
+## Testing
 
-Backend:
+### Backend
 
-- unit-тесты `ModelManager`: пути, статусы, атомарное сохранение, повторная загрузка;
-- unit-тесты Markdown export;
-- unit-тесты `TranscriptSession` и сохранения JSON;
-- unit-тесты `AudioDecoder` на коротких `wav`/`mp3` fixtures;
-- тест `WhisperEngine` через fake engine в обычном CI;
-- интеграционный тест с реальной tiny/малой моделью как opt-in, чтобы не раздувать CI.
+- Test model paths, status, atomic saves, and repeat downloads in `ModelManager`.
+- Unit-test Markdown export.
+- Test `TranscriptSession` and JSON persistence.
+- Test `AudioDecoder` with short WAV and MP3 fixtures.
+- Use a fake engine to test the transcription engine contract in routine CI runs.
+- Make integration tests with a real tiny or small model opt-in to keep routine CI runs lightweight.
 
-Frontend:
+### Frontend
 
-- тесты основных состояний: пустой экран, выбран файл, идёт загрузка модели, идёт транскрипция, результат готов;
-- тесты редактирования сегментов и доступности кнопки экспорта;
-- визуальная проверка через браузер на desktop и узком viewport.
+- Test the empty state, file selection, model download, transcription in progress, and the completed transcript.
+- Test segment editing and when the export button becomes available.
+- Inspect the layout in a browser at desktop and narrow viewport widths.
 
-Ручная проверка:
+### Manual checks
 
-- открыть файл через drag-and-drop;
-- открыть файл через кнопку;
-- открыть файл через `-i`;
-- скачать модель с видимым прогрессом;
-- транскрибировать короткий файл;
-- исправить сегмент;
-- экспортировать Markdown.
+1. Drop an audio file onto the window.
+2. Open a file with the file picker.
+3. Open a file with `-i`.
+4. Download a model and check that progress is visible.
+5. Transcribe a short recording.
+6. Edit a segment.
+7. Export the transcript to Markdown.
 
-## Риски
+## Risks
 
-- Сборка cgo + whisper.cpp сложнее, чем CLI-подход. Это компенсируется тем, что официальный Go binding уже существует и соответствует выбранной архитектуре.
-- Аудиодекодирование `mp3` в pure-Go может потребовать настройки качества и ресемплинга. Изоляция `AudioDecoder` позволит заменить реализацию без переписывания движка.
-- Большие модели занимают сотни мегабайт и требуют понятного UI прогресса и отмены.
-- Wails CLI не установлен в текущем окружении, поэтому первый шаг реализации должен включать установку и проверку Wails toolchain.
+- Linking whisper.cpp with cgo makes the build more complex than invoking a CLI. The official Go binding already provides the integration needed for this design.
+- MP3 decoding and resampling in pure Go may need tuning. The `AudioDecoder` interface allows a different implementation if audio quality requires it.
+- Large models occupy hundreds of megabytes. Users need visible download progress and a way to cancel.
+- The Wails CLI was missing from the original development environment. The implementation plan therefore starts with installing and checking the toolchain.
 
-## Источники
+## References
 
-- OpenSuperWhisper: https://github.com/Starmel/OpenSuperWhisper
-- OpenSuperWhisper `TranscriptionEngine`: https://github.com/Starmel/OpenSuperWhisper/blob/main/OpenSuperWhisper/Engines/TranscriptionEngine.swift
-- OpenSuperWhisper `WhisperEngine`: https://github.com/Starmel/OpenSuperWhisper/blob/main/OpenSuperWhisper/Engines/WhisperEngine.swift
-- OpenSuperWhisper `WhisperModelManager`: https://github.com/Starmel/OpenSuperWhisper/blob/main/OpenSuperWhisper/WhisperModelManager.swift
-- whisper.cpp Go bindings: https://github.com/ggml-org/whisper.cpp/tree/master/bindings/go
-- Wails React template docs: https://wails.io/docs/gettingstarted/firstproject
-- Animate UI docs: https://animate-ui.com/docs/troubleshooting
+- [OpenSuperWhisper](https://github.com/Starmel/OpenSuperWhisper)
+- [OpenSuperWhisper transcription engine interface](https://github.com/Starmel/OpenSuperWhisper/blob/main/OpenSuperWhisper/Engines/TranscriptionEngine.swift)
+- [OpenSuperWhisper Whisper engine](https://github.com/Starmel/OpenSuperWhisper/blob/main/OpenSuperWhisper/Engines/WhisperEngine.swift)
+- [OpenSuperWhisper Whisper model manager](https://github.com/Starmel/OpenSuperWhisper/blob/main/OpenSuperWhisper/WhisperModelManager.swift)
+- [whisper.cpp Go bindings](https://github.com/ggml-org/whisper.cpp/tree/master/bindings/go)
+- [Wails first project guide](https://wails.io/docs/gettingstarted/firstproject)
+- [Animate UI troubleshooting guide](https://animate-ui.com/docs/troubleshooting)

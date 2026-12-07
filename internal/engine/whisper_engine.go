@@ -38,7 +38,7 @@ func (engine *WhisperEngine) LoadModel(ctx context.Context, model domain.ModelIn
 		return err
 	}
 	if strings.TrimSpace(model.Path) == "" {
-		return errors.New("model path is required")
+		return errors.New("the model file path is missing")
 	}
 
 	engine.mu.Lock()
@@ -51,7 +51,7 @@ func (engine *WhisperEngine) LoadModel(ctx context.Context, model domain.ModelIn
 
 	loaded := whisper.Whisper_init(modelPath)
 	if loaded == nil {
-		return fmt.Errorf("load whisper model %q: unable to load model", modelPath)
+		return fmt.Errorf("could not load the Whisper model from %q", modelPath)
 	}
 	if err := ctx.Err(); err != nil {
 		loaded.Whisper_free()
@@ -80,7 +80,7 @@ func (engine *WhisperEngine) Transcribe(ctx context.Context, input audio.PCMInpu
 	defer engine.mu.Unlock()
 
 	if engine.model == nil {
-		return nil, errors.New("whisper model is not loaded")
+		return nil, errors.New("no Whisper model is loaded")
 	}
 
 	params := engine.model.Whisper_full_default_params(samplingStrategy(options))
@@ -95,7 +95,7 @@ func (engine *WhisperEngine) Transcribe(ctx context.Context, input audio.PCMInpu
 	abortCleanup := setAbortCallback(&params, ctx)
 	defer abortCleanup()
 
-	emitProgress(progress, 0, "starting transcription")
+	emitProgress(progress, 0, "Starting transcription")
 	whisperFullMu.Lock()
 	defer whisperFullMu.Unlock()
 
@@ -107,18 +107,18 @@ func (engine *WhisperEngine) Transcribe(ctx context.Context, input audio.PCMInpu
 		},
 		nil,
 		func(percent int) {
-			emitProgress(progress, float64(percent)/100, "transcribing")
+			emitProgress(progress, float64(percent)/100, "Transcribing")
 		},
 	)
 	if ctxErr := ctx.Err(); ctxErr != nil {
 		return nil, ctxErr
 	}
 	if err != nil {
-		return nil, fmt.Errorf("process whisper audio: %w", err)
+		return nil, fmt.Errorf("Whisper could not process the audio: %w", err)
 	}
 
 	segments := collectSegments(engine.model)
-	emitProgress(progress, 1, "transcription complete")
+	emitProgress(progress, 1, "Transcription complete")
 
 	return segments, nil
 }
@@ -148,10 +148,10 @@ func modelCacheMatches(loadedID, loadedPath string, model domain.ModelInfo) bool
 
 func validatePCMInput(input audio.PCMInput) error {
 	if len(input.Samples) == 0 {
-		return errors.New("pcm samples are required")
+		return errors.New("the audio contains no samples")
 	}
 	if input.SampleRate != whisper.SampleRate {
-		return fmt.Errorf("pcm sample rate must be %d Hz, got %d Hz", whisper.SampleRate, input.SampleRate)
+		return fmt.Errorf("Whisper requires a sample rate of %d Hz, but the audio is %d Hz", whisper.SampleRate, input.SampleRate)
 	}
 	return nil
 }
@@ -170,15 +170,15 @@ func applyOptions(params *whisper.Params, options TranscriptionOptions) (func(),
 	language := normalizeLanguage(options.Language)
 	if language == "auto" {
 		if err := params.SetLanguage(-1); err != nil {
-			return nil, fmt.Errorf("set whisper language %q: %w", language, err)
+			return nil, fmt.Errorf("could not enable automatic language detection: %w", err)
 		}
 	} else {
 		languageID := whisperLangID(language)
 		if languageID < 0 {
-			return nil, fmt.Errorf("unsupported whisper language %q", language)
+			return nil, fmt.Errorf("Whisper does not support the language %q", language)
 		}
 		if err := params.SetLanguage(languageID); err != nil {
-			return nil, fmt.Errorf("set whisper language %q: %w", language, err)
+			return nil, fmt.Errorf("could not set the transcription language to %q: %w", language, err)
 		}
 	}
 

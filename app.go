@@ -53,7 +53,7 @@ type transcriptionService interface {
 type eventEmitter func(context.Context, string, ...interface{})
 type saveFileDialog func(context.Context, runtime.SaveDialogOptions) (string, error)
 
-var errAppShuttingDown = errors.New("app is shutting down")
+var errAppShuttingDown = errors.New("the app is shutting down")
 
 type TranscriptionJob struct {
 	ID string `json:"id"`
@@ -160,10 +160,10 @@ func (a *App) OpenAudioFile(path string) (*domain.AudioSource, error) {
 		return nil, err
 	}
 	if info.IsDir() {
-		return nil, fmt.Errorf("audio path %q is a directory", path)
+		return nil, fmt.Errorf("%q is a folder. Choose an MP3 or WAV file", path)
 	}
 	if !isSupportedAudio(path) {
-		return nil, fmt.Errorf("unsupported audio extension %q", filepath.Ext(path))
+		return nil, fmt.Errorf("%q is not an MP3 or WAV file", filepath.Base(path))
 	}
 	absPath, err := filepath.Abs(path)
 	if err != nil {
@@ -179,11 +179,11 @@ func (a *App) OpenAudioFile(path string) (*domain.AudioSource, error) {
 
 func (a *App) PickAudioFile() (*domain.AudioSource, error) {
 	if a.ctx == nil {
-		return nil, fmt.Errorf("app is not started")
+		return nil, errors.New("the app is not ready yet")
 	}
 
 	path, err := runtime.OpenFileDialog(a.ctx, runtime.OpenDialogOptions{
-		Title: "Choose MP3 or WAV audio",
+		Title: "Choose an MP3 or WAV file",
 		Filters: []runtime.FileFilter{
 			{DisplayName: "Audio files (*.mp3, *.wav)", Pattern: "*.mp3;*.wav"},
 		},
@@ -203,17 +203,17 @@ func (a *App) SaveTranscript(transcript domain.TranscriptSession) error {
 
 func (a *App) ExportMarkdown(transcript domain.TranscriptSession) (string, error) {
 	if a.ctx == nil {
-		return "", fmt.Errorf("app is not started")
+		return "", errors.New("the app is not ready yet")
 	}
 	if err := a.SaveTranscript(transcript); err != nil {
 		return "", err
 	}
 
 	target, err := a.effectiveSaveFileDialog()(a.ctx, runtime.SaveDialogOptions{
-		Title:           "Export Markdown",
+		Title:           "Export transcript as Markdown",
 		DefaultFilename: defaultMarkdownFilename(transcript),
 		Filters: []runtime.FileFilter{
-			{DisplayName: "Markdown (*.md)", Pattern: "*.md"},
+			{DisplayName: "Markdown files (*.md)", Pattern: "*.md"},
 		},
 	})
 	if err != nil {
@@ -225,24 +225,24 @@ func (a *App) ExportMarkdown(transcript domain.TranscriptSession) (string, error
 
 	markdown := domain.RenderMarkdown(transcript, a.effectiveNow()())
 	if err := os.WriteFile(target, []byte(markdown), 0o644); err != nil {
-		return "", err
+		return "", fmt.Errorf("could not write the Markdown file: %w", err)
 	}
 	return target, nil
 }
 
 func (a *App) ListModels() ([]domain.ModelInfo, error) {
 	if a.modelManager == nil {
-		return nil, fmt.Errorf("model manager is not initialized")
+		return nil, errors.New("the model catalog is not ready yet")
 	}
 	return a.modelManager.ListModels()
 }
 
 func (a *App) DownloadModel(modelID string) error {
 	if a.ctx == nil {
-		return fmt.Errorf("app is not started")
+		return errors.New("the app is not ready yet")
 	}
 	if a.modelManager == nil {
-		return fmt.Errorf("model manager is not initialized")
+		return errors.New("the model catalog is not ready yet")
 	}
 	done, jobCtx, ok := a.beginJob()
 	if !ok {
@@ -287,10 +287,10 @@ func (a *App) CancelTranscription(jobID string) {
 
 func (a *App) Transcribe(source domain.AudioSource, model domain.ModelInfo, options TranscribeOptions) (TranscriptionJob, error) {
 	if a.ctx == nil {
-		return TranscriptionJob{}, fmt.Errorf("app is not started")
+		return TranscriptionJob{}, errors.New("the app is not ready yet")
 	}
 	if a.service == nil {
-		return TranscriptionJob{}, fmt.Errorf("transcription service is not initialized")
+		return TranscriptionJob{}, errors.New("the transcription service is not ready yet")
 	}
 
 	jobID := uuid.NewString()
@@ -333,7 +333,7 @@ func (a *App) Transcribe(source domain.AudioSource, model domain.ModelInfo, opti
 			JobID:    jobID,
 			Kind:     "transcription",
 			Progress: 1,
-			Message:  time.Since(started).String(),
+			Message:  "Transcription finished in " + time.Since(started).Round(time.Millisecond).String(),
 		})
 		a.emit("transcription-complete", TranscriptionCompleteEvent{
 			JobID:   jobID,

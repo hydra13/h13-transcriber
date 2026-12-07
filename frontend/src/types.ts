@@ -33,8 +33,8 @@ export type TranscriptSession = {
   modelId: string
   modelName: string
   engineId: string
-  original: TranscriptSegment[]
-  edited: TranscriptSegment[]
+  original: TranscriptSegment[] | null
+  edited: TranscriptSegment[] | null
 }
 
 export type ProgressEvent = {

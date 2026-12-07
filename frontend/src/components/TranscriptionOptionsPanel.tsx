@@ -9,7 +9,7 @@ type Props = {
 }
 
 const languageOptions: Array<{ value: TranscriptionLanguageMode; label: string }> = [
-  { value: 'auto', label: 'Auto detect' },
+  { value: 'auto', label: 'Detect automatically' },
   { value: 'ru', label: 'Russian' },
   { value: 'en', label: 'English' },
   { value: 'custom', label: 'Custom code' },
